@@ -3,11 +3,15 @@
 //! The [`Document`] stays the only copy of the request, so what is sent is
 //! exactly what the screen shows. Writing it to disk is [`crate::save`].
 
-use brusso_bru::{Block, Content, Document, Entry, Item, KeyValue, Node, Value};
+use brusso_bru::{
+    Block, Content, Document, Entry, Item, KeyValue, MultipartField, Node, PartValue, Value,
+};
 
 pub const METHODS: [&str; 7] = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
 /// Body modes [`brusso_http::prepare`] can send.
-pub const BODY_MODES: [&str; 4] = ["none", "json", "text", "xml"];
+pub const BODY_MODES: [&str; 5] = ["none", "json", "text", "xml", MULTIPART];
+/// Bruno's name for a `multipart/form-data` body.
+pub const MULTIPART: &str = "multipartForm";
 /// Auth modes [`brusso_http::prepare`] understands.
 pub const AUTH_MODES: [&str; 5] = ["none", "inherit", "basic", "bearer", "apikey"];
 
@@ -97,7 +101,11 @@ pub fn set_rows(doc: &mut Document, block: &str, rows: &[KeyValue]) {
             entry
         })
         .collect();
+    set_entries(doc, block, entries);
+}
 
+/// Puts `entries` into a dictionary block. An empty list removes the block.
+fn set_entries(doc: &mut Document, block: &str, entries: Vec<Entry>) {
     match block_index(doc, block) {
         Some(index) if entries.is_empty() => {
             doc.nodes.remove(index);
@@ -110,6 +118,65 @@ pub fn set_rows(doc: &mut Document, block: &str, rows: &[KeyValue]) {
         None if entries.is_empty() => {}
         None => push_block(doc, block, Content::Dict(entries)),
     }
+}
+
+/// One row of the form-data table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultipartRow {
+    /// The entry the row was read from; `None` for a row added on screen.
+    pub original: Option<Entry>,
+    pub field: MultipartField,
+}
+
+pub fn multipart_rows(doc: &Document) -> Vec<MultipartRow> {
+    doc.entries("body:multipart-form")
+        .iter()
+        .map(|entry| MultipartRow {
+            original: Some(entry.clone()),
+            field: entry.into(),
+        })
+        .collect()
+}
+
+/// Writes the form-data table. A row nothing was typed into is left out.
+pub fn set_multipart(doc: &mut Document, rows: &[MultipartRow]) {
+    let entries = rows
+        .iter()
+        .filter_map(|row| {
+            let mut field = row.field.clone();
+            // A one-line input cannot show line breaks; what still looks the
+            // same was not edited.
+            if let Some(original) = &row.original {
+                let was = MultipartField::from(original);
+                if shown(&was.name) == field.name {
+                    field.name = was.name;
+                }
+                let unedited = match (&was.value, &field.value) {
+                    (PartValue::Text(a), PartValue::Text(b)) => shown(a) == *b,
+                    (PartValue::Files(a), PartValue::Files(b)) => {
+                        a.iter().map(|p| shown(p)).eq(b.iter().cloned())
+                    }
+                    _ => false,
+                };
+                if unedited {
+                    field.value = was.value;
+                }
+                if was.content_type.as_deref().map(shown) == field.content_type {
+                    field.content_type = was.content_type;
+                }
+            }
+            let empty = match &field.value {
+                PartValue::Text(text) => text.is_empty(),
+                PartValue::Files(paths) => paths.is_empty(),
+            };
+            let blank = row.original.is_none()
+                && field.name.is_empty()
+                && field.content_type.is_none()
+                && empty;
+            (!blank).then(|| field.to_entry(row.original.as_ref()))
+        })
+        .collect();
+    set_entries(doc, "body:multipart-form", entries);
 }
 
 /// The dictionary block `key` of the method block, e.g. `url` or `auth`.

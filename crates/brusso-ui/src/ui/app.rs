@@ -298,7 +298,8 @@ impl BrussoApp {
         let (source, doc) = collection::read_source(&path)?;
         let session = self.session.clone();
         let file = path.clone();
-        let panel = cx.new(|cx| RequestPanel::new(session, file, source, doc, window, cx));
+        let root = self.collection.as_ref().map(|c| c.root.clone());
+        let panel = cx.new(|cx| RequestPanel::new(session, file, root, source, doc, window, cx));
         // The sidebar shows the method and edit marker.
         cx.observe(&panel, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&panel, window, |this, panel, _: &Reload, window, cx| {

@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use brusso_bru::{parse, KeyValue};
-use brusso_http::{prepare, Client, Request, Variables};
+use brusso_bru::{parse, KeyValue, MultipartField, PartValue};
+use brusso_http::{prepare, Body, Client, Request, Variables};
 use brusso_ui::collection::{Collection, RowKind};
 use brusso_ui::{draft, response, runner};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -139,7 +139,10 @@ fn edits_are_what_gets_sent_and_saved_text_stays_valid() {
     let again = parse(&doc.to_bru().unwrap()).unwrap();
     let request = prepare(&again, &Variables::new()).unwrap().request;
     assert_eq!(request.method, "POST");
-    assert_eq!(request.body.as_deref(), Some(&b"{\n  \"a\": 1\n}"[..]));
+    assert_eq!(
+        request.body,
+        Some(Body::Bytes(b"{\n  \"a\": 1\n}".to_vec()))
+    );
     assert!(request.headers.contains(&("X-Test".into(), "yes".into())));
     assert!(request
         .headers
@@ -225,4 +228,41 @@ async fn sends_and_cancels() {
         while socket.read(&mut buffer).await.is_ok_and(|n| n > 0) {}
     });
     closed.await.expect("the connection stayed open");
+}
+
+const FORM: &str = "post {\n  url: http://a\n  body: multipartForm\n}\n\nbody:multipart-form {\n  a: 1\n  @description('pic')\n  f: @file(x.png) @contentType(image/png)\n  note: '''\n    one\n    two\n  '''\n  f: @file(y.png)\n}\n\ndocs {\n  keep\n}\n";
+
+#[test]
+fn form_data_rows_change_only_what_was_edited() {
+    let original = parse(FORM).unwrap();
+    let mut doc = original.clone();
+    let mut rows = draft::multipart_rows(&doc);
+
+    // Writing the rows back untouched changes nothing, even though a one-line
+    // input shows the multiline value without its line break.
+    rows[2].field.value = PartValue::Text("onetwo".into());
+    draft::set_multipart(&mut doc, &rows);
+    assert_eq!(doc, original);
+
+    // The second of two fields with one name is edited, the first removed.
+    rows[3].field.value = PartValue::Files(vec!["y.png".into(), "z.png".into()]);
+    rows.remove(1);
+    rows[0].field.enabled = false;
+    rows.push(draft::MultipartRow {
+        original: None,
+        field: MultipartField {
+            name: String::new(),
+            value: PartValue::Text(String::new()),
+            content_type: None,
+            enabled: true,
+        },
+    });
+    draft::set_multipart(&mut doc, &rows);
+    assert_eq!(
+        doc.update(FORM).unwrap(),
+        "post {\n  url: http://a\n  body: multipartForm\n}\n\nbody:multipart-form {\n  ~a: 1\n  note: '''\n    one\n    two\n  '''\n  f: @file(y.png|z.png)\n}\n\ndocs {\n  keep\n}\n"
+    );
+
+    draft::set_multipart(&mut doc, &[]);
+    assert!(doc.block("body:multipart-form").is_none());
 }

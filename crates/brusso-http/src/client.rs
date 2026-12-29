@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+use crate::multipart::{self, Part};
+
 /// A fully resolved request.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Request {
@@ -7,7 +9,18 @@ pub struct Request {
     pub url: String,
     /// In sending order; a name may appear more than once.
     pub headers: Vec<(String, String)>,
-    pub body: Option<Vec<u8>>,
+    pub body: Option<Body>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Body {
+    Bytes(Vec<u8>),
+    /// `multipart/form-data`. The `content-type` header must name the same
+    /// boundary.
+    Multipart {
+        boundary: String,
+        parts: Vec<Part>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +66,8 @@ pub enum HttpError {
     Method(String),
     #[error("invalid header `{0}`")]
     Header(String),
+    #[error("cannot read file `{path}`: {reason}")]
+    File { path: String, reason: String },
     #[error("request failed: {}", describe(.0))]
     Transport(#[from] reqwest::Error),
 }
@@ -132,8 +147,12 @@ impl Client {
         }
 
         let mut builder = self.inner.request(method, &request.url).headers(headers);
-        if let Some(body) = &request.body {
-            builder = builder.body(body.clone());
+        match &request.body {
+            Some(Body::Bytes(bytes)) => builder = builder.body(bytes.clone()),
+            Some(Body::Multipart { boundary, parts }) => {
+                builder = builder.body(multipart::encode(boundary, parts).await?);
+            }
+            None => {}
         }
 
         let started = Instant::now();

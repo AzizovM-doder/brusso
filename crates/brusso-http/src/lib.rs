@@ -6,8 +6,10 @@
 
 mod client;
 mod interpolate;
+mod multipart;
 mod prepare;
 
-pub use client::{Client, ClientBuilder, HttpError, Request, Response};
+pub use client::{Body, Client, ClientBuilder, HttpError, Request, Response};
 pub use interpolate::{interpolate, Interpolated, Variables};
-pub use prepare::{prepare, variables, PrepareError, Prepared};
+pub use multipart::{Part, PartData};
+pub use prepare::{prepare, prepare_in, variables, PrepareError, Prepared};

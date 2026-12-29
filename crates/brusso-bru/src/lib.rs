@@ -22,4 +22,4 @@ pub use ast::{Block, Content, Document, Entry, Item, ListItem, Node, Value};
 pub use parser::{parse, ParseError};
 pub use serializer::SerializeError;
 pub use update::UpdateError;
-pub use view::{Environment, KeyValue};
+pub use view::{Environment, KeyValue, MultipartField, PartValue};

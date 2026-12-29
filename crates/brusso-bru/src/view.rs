@@ -1,6 +1,6 @@
 //! Typed, read-only access to the parts of a document a client needs.
 
-use crate::ast::{Block, Content, Document, Entry, Item};
+use crate::ast::{Block, Content, Document, Entry, Item, Value};
 
 const METHOD_BLOCKS: &[&str] = &[
     "get", "post", "put", "delete", "patch", "head", "options", "trace", "connect", "http",
@@ -114,6 +114,14 @@ impl Document {
         self.key_values("headers")
     }
 
+    /// The fields of `body:multipart-form`, disabled ones included.
+    pub fn multipart_fields(&self) -> Vec<MultipartField> {
+        self.entries("body:multipart-form")
+            .iter()
+            .map(MultipartField::from)
+            .collect()
+    }
+
     /// `params:query`, or the older `query` block.
     pub fn query_params(&self) -> Vec<KeyValue> {
         let params = self.key_values("params:query");
@@ -137,6 +145,107 @@ impl Document {
             }
         }
         vars
+    }
+}
+
+/// What one `body:multipart-form` entry sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartValue {
+    Text(String),
+    /// `@file(a|b)`; every path is sent as a part of its own.
+    Files(Vec<String>),
+}
+
+/// One entry of `body:multipart-form`, as Bruno reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultipartField {
+    pub name: String,
+    pub value: PartValue,
+    /// The `@contentType(...)` written after the value.
+    pub content_type: Option<String>,
+    pub enabled: bool,
+}
+
+const CONTENT_TYPE: &str = "@contentType(";
+
+impl From<&Entry> for MultipartField {
+    fn from(entry: &Entry) -> Self {
+        let mut text = entry.text();
+        // After a `'''` value the parser keeps the annotation apart.
+        let mut content_type = entry
+            .trailing
+            .as_deref()
+            .and_then(|t| t.trim().strip_prefix(CONTENT_TYPE)?.strip_suffix(')'));
+        if content_type.is_none() {
+            if let Some(inner) = text.strip_suffix(')') {
+                if let Some(at) = inner.find(CONTENT_TYPE) {
+                    content_type = Some(&inner[at + CONTENT_TYPE.len()..]);
+                    text = inner[..at].trim_end();
+                }
+            }
+        }
+        let files = text
+            .strip_prefix("@file(")
+            .and_then(|rest| rest.strip_suffix(')'));
+        MultipartField {
+            name: entry.key.clone(),
+            value: match files {
+                Some(paths) => PartValue::Files(
+                    paths
+                        .split('|')
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                ),
+                None => PartValue::Text(text.to_string()),
+            },
+            content_type: content_type
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string),
+            enabled: entry.enabled,
+        }
+    }
+}
+
+impl MultipartField {
+    /// The entry to write for this field. `original` is the entry it was read
+    /// from: its annotations are kept, and so is its spelling when only
+    /// `enabled` differs.
+    pub fn to_entry(&self, original: Option<&Entry>) -> Entry {
+        if let Some(original) = original {
+            let was = MultipartField::from(original);
+            if (&was.name, &was.value, &was.content_type)
+                == (&self.name, &self.value, &self.content_type)
+            {
+                let mut entry = original.clone();
+                entry.enabled = self.enabled;
+                return entry;
+            }
+        }
+        let mut value = match &self.value {
+            PartValue::Text(text) => text.clone(),
+            PartValue::Files(paths) => format!("@file({})", paths.join("|")),
+        };
+        let mut trailing = None;
+        if let Some(content_type) = &self.content_type {
+            let annotation = format!("{CONTENT_TYPE}{content_type})");
+            if value.contains('\n') {
+                trailing = Some(annotation);
+            } else if value.is_empty() {
+                value = annotation;
+            } else {
+                value = format!("{value} {annotation}");
+            }
+        }
+        let mut entry = original
+            .cloned()
+            .unwrap_or_else(|| Entry::new(&self.name, ""));
+        entry.key = self.name.clone();
+        entry.value = Value::Text(value);
+        entry.trailing = trailing;
+        entry.enabled = self.enabled;
+        entry
     }
 }
 

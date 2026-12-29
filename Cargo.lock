@@ -747,6 +747,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "brusso-bru",
+ "mime_guess",
  "percent-encoding",
  "reqwest 0.13.6",
  "thiserror 2.0.27",

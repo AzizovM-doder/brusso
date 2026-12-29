@@ -1,6 +1,7 @@
 //! The GPUI window.
 
 mod app;
+mod multipart;
 mod request;
 mod rows;
 mod theme;

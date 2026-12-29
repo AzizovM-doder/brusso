@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use brusso_bru::{parse, Environment};
 use brusso_http::{
-    interpolate, prepare, variables, Client, HttpError, PrepareError, Request, Variables,
+    interpolate, prepare, prepare_in, variables, Body, Client, HttpError, PrepareError, Request,
+    Variables,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -145,7 +146,10 @@ fn prepares_url_headers_body_and_auth() {
             ("authorization", "Bearer t0k"),
         ]
     );
-    assert_eq!(prepared.request.body.unwrap(), b"{\"name\": \"a b\"}");
+    assert_eq!(
+        prepared.request.body,
+        Some(Body::Bytes(b"{\"name\": \"a b\"}".to_vec()))
+    );
     assert!(prepared.unresolved.is_empty() && prepared.warnings.is_empty());
 }
 
@@ -191,8 +195,8 @@ fn says_what_it_cannot_do() {
         Err(PrepareError::MissingUrl)
     );
     assert_eq!(
-        prepare_source("post {\n  url: http://a\n  body: multipartForm\n}\n"),
-        Err(PrepareError::UnsupportedBody("multipartForm".into()))
+        prepare_source("post {\n  url: http://a\n  body: graphql\n}\n"),
+        Err(PrepareError::UnsupportedBody("graphql".into()))
     );
     assert_eq!(
         prepare_source("get {\n  url: http://a\n  auth: oauth2\n}\n"),
@@ -317,4 +321,165 @@ async fn reports_timeouts_refused_connections_and_bad_input() {
         client().send(&request).await,
         Err(HttpError::Method(_))
     ));
+}
+
+/// The body of a prepared multipart request and the boundary it names.
+fn multipart_of(prepared: &brusso_http::Prepared) -> (String, Vec<brusso_http::Part>) {
+    let Some(Body::Multipart { boundary, parts }) = &prepared.request.body else {
+        panic!("not multipart: {:?}", prepared.request.body);
+    };
+    (boundary.clone(), parts.clone())
+}
+
+fn content_type(prepared: &brusso_http::Prepared) -> Vec<&str> {
+    prepared
+        .request
+        .headers
+        .iter()
+        .filter(|(n, _)| n.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| v.as_str())
+        .collect()
+}
+
+/// A folder of its own for one test.
+fn scratch(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("brusso-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+#[tokio::test]
+async fn sends_form_data_with_text_and_files() {
+    let folder = scratch("send");
+    std::fs::create_dir_all(folder.join("img")).unwrap();
+    std::fs::write(folder.join("img/a b.png"), b"\x89PNG\x00\xff").unwrap();
+    std::fs::write(folder.join("data.unknownext"), "raw").unwrap();
+
+    let (base, server) = serve(reply("200 OK", "", b"ok"), Duration::ZERO).await;
+    let source = concat!(
+        "post {\n  url: {{base}}/upload\n  body: multipartForm\n}\n\n",
+        "body:multipart-form {\n",
+        "  title: Салом {{who}}\n",
+        "  meta: {\"a\":1} @contentType(application/json)\n",
+        "  ~skipped: no\n",
+        "  photo: @file({{dir}}/a b.png)\n",
+        "  \"two files\": @file(img/a b.png|data.unknownext) @contentType(text/csv)\n",
+        "  blob: @file(data.unknownext)\n",
+        "}\n",
+    );
+    let vars = variables(&parse(source).unwrap(), None)
+        .into_iter()
+        .chain([
+            ("base".to_string(), base),
+            ("who".to_string(), "Али".to_string()),
+            ("dir".to_string(), "img".to_string()),
+        ])
+        .collect();
+    let prepared = prepare_in(&parse(source).unwrap(), &vars, Some(&folder)).unwrap();
+    assert!(prepared.unresolved.is_empty() && prepared.warnings.is_empty());
+    let (boundary, _) = multipart_of(&prepared);
+    assert_eq!(
+        content_type(&prepared),
+        [format!("multipart/form-data; boundary={boundary}")]
+    );
+
+    let client = Client::builder().no_proxy().build().unwrap();
+    client.send(&prepared.request).await.unwrap();
+    let sent = server.await.unwrap();
+
+    let part = |head: &str, data: &str| format!("--{boundary}\r\n{head}\r\n\r\n{data}\r\n");
+    let disposition = "Content-Disposition: form-data; name=";
+    let png = String::from_utf8_lossy(b"\x89PNG\x00\xff").into_owned();
+    let expected = [
+        part(&format!("{disposition}\"title\""), "Салом Али"),
+        part(
+            &format!("{disposition}\"meta\"\r\nContent-Type: application/json"),
+            "{\"a\":1}",
+        ),
+        part(
+            &format!("{disposition}\"photo\"; filename=\"a b.png\"\r\nContent-Type: image/png"),
+            &png,
+        ),
+        part(
+            &format!("{disposition}\"two files\"; filename=\"a b.png\"\r\nContent-Type: text/csv"),
+            &png,
+        ),
+        part(
+            &format!(
+                "{disposition}\"two files\"; filename=\"data.unknownext\"\r\nContent-Type: text/csv"
+            ),
+            "raw",
+        ),
+        part(
+            &format!(
+                "{disposition}\"blob\"; filename=\"data.unknownext\"\r\n\
+                 Content-Type: application/octet-stream"
+            ),
+            "raw",
+        ),
+    ]
+    .concat()
+        + &format!("--{boundary}--\r\n");
+    let (head, body) = sent.split_once("\r\n\r\n").unwrap();
+    assert_eq!(body, expected);
+    // `serve` turns bytes into text lossily, so count the real ones.
+    let real = expected.len() - 2 * (png.len() - 6);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains(&format!("content-length: {real}")),
+        "{head}"
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_read_is_named_and_nothing_is_sent() {
+    let folder = scratch("missing");
+    let client = Client::builder().no_proxy().build().unwrap();
+    for (value, expected) in [("nope.bin", "nope.bin"), (".", "not a regular file")] {
+        let source = format!(
+            "post {{\n  url: http://127.0.0.1:1\n  body: multipartForm\n}}\n\n\
+             body:multipart-form {{\n  f: @file({value})\n}}\n"
+        );
+        let prepared =
+            prepare_in(&parse(&source).unwrap(), &Variables::new(), Some(&folder)).unwrap();
+        let error = client.send(&prepared.request).await.unwrap_err();
+        assert!(matches!(error, HttpError::File { .. }), "{error}");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn form_data_respects_a_content_type_header() {
+    let prepare_with = |header: &str| {
+        let source = format!(
+            "post {{\n  url: http://a\n  body: multipartForm\n}}\n\n\
+             headers {{\n  Content-Type: {header}\n}}\n"
+        );
+        prepare(&parse(&source).unwrap(), &Variables::new()).unwrap()
+    };
+
+    let own = prepare_with("multipart/mixed");
+    let (boundary, parts) = multipart_of(&own);
+    assert!(parts.is_empty());
+    assert_eq!(
+        content_type(&own),
+        [format!("multipart/mixed; boundary={boundary}")]
+    );
+
+    let given = prepare_with("multipart/form-data; boundary=\"abc\"");
+    assert_eq!(multipart_of(&given).0, "abc");
+    assert_eq!(
+        content_type(&given),
+        ["multipart/form-data; boundary=\"abc\""]
+    );
+
+    let wrong = prepare_with("application/json");
+    let (boundary, _) = multipart_of(&wrong);
+    assert_eq!(
+        content_type(&wrong),
+        [format!("multipart/form-data; boundary={boundary}")]
+    );
+    assert_eq!(wrong.warnings.len(), 1);
 }

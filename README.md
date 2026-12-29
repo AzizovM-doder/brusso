@@ -47,7 +47,8 @@ cargo build --release -p brusso-ui
 
 - Кушодани папкаи collection (аз меню ё `brusso <папка>`), дарахти `.bru`.
 - Environment, методҳо, URL (Enter мефиристад), Params (query ва path),
-  Body (json, text, xml), Headers, Auth (basic, bearer, apikey), Vars.
+  Body (json, text, xml, multipartForm), Headers, Auth (basic, bearer, apikey),
+  Vars.
 - Send ва Cancel; status, `ms`, андоза, JSON-и формат кардашуда, Headers,
   Timeline.
 - Мавзӯи равшан ва торик.
@@ -55,6 +56,22 @@ cargo build --release -p brusso-ui
 - `Ctrl+Enter`: фиристодани request-и кушода аз ҳар ҷо.
 - Бастани тиреза бо тағйироти нигоҳнадошта: **Cancel**, **Close without
   saving** ё **Save and close**.
+
+## Form-data (`multipartForm`)
+
+Дар **Body** → **multipartForm**: майдонҳои **Text** ва **File**, checkbox барои
+фаъол/ғайрифаъол, Content-Type (холӣ бошад, барои файл аз рӯи васеъшавӣ муайян
+мешавад).
+
+- **Browse…** файл интихоб мекунад. Дар Linux барои он `xdg-desktop-portal`
+  лозим аст; агар набошад, роҳи файлро дастӣ нависед.
+- Чанд файл дар як майдон бо `|` ҷудо мешавад (`a.png|b.png`).
+- Роҳи нисбӣ аз папкаи collection ҳисоб мешавад. Файли дохили collection ҳамчун
+  роҳи нисбӣ нигоҳ дошта мешавад.
+- Мисли Bruno, `{{var}}` дар қимат ва роҳи файл кор мекунад, дар номи майдон не.
+- Файлҳо ҳангоми фиристодан пурра ба RAM хонда мешаванд.
+- `.bru`-и collection-и бегона метавонад файли берун аз папкаро нишон диҳад.
+  Пеш аз **Send** роҳи файлҳоро бинед.
 
 ## Нигоҳ доштан чӣ гуна кор мекунад
 
@@ -131,8 +148,8 @@ async fn run(request: &str, env: &str) -> Result<(), Box<dyn std::error::Error>>
 
 ## HTTP ва файлҳо: ҳанӯз нест
 
-- Body: `form-urlencoded`, `multipart-form`, `graphql`, `file`, `sparql`
-  (хато бармегардонад). Кор мекунад: `none`, `json`, `text`, `xml`.
+- Body: `form-urlencoded`, `graphql`, `file`, `sparql` (хато бармегардонад).
+  Кор мекунад: `none`, `json`, `text`, `xml`, `multipartForm`.
 - Auth: `oauth1`, `oauth2`, `digest`, `ntlm`, `awsv4`, `wsse` (хато бармегардонад).
   Кор мекунад: `basic`, `bearer`, `apikey`. `inherit` бе auth фиристода мешавад
   ва огоҳӣ медиҳад.
@@ -141,6 +158,9 @@ async fn run(request: &str, env: &str) -> Result<(), Box<dyn std::error::Error>>
 - Изоҳҳо (`//`) дар body-и JSON тоза карда намешаванд.
 - Қимати secret variable-ҳо дар файл нест; бояд аз берун дода шавад.
 - Script, assert ва test-ҳо хонда ва нигоҳ дошта мешаванд, вале иҷро намешаванд.
+
+Барои `multipartForm` бо роҳи нисбӣ `prepare_in(&doc, &vars, Some(папка))`-ро
+истифода баред.
 
 ## Дар бораи формати `.bru`
 

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use brusso_bru::{Content, Document, Item, KeyValue};
-use brusso_http::{prepare, variables, Client, Request};
+use brusso_http::{prepare_in, variables, Body, Client, PartData, Request};
 use gpui::{
     div, prelude::FluentBuilder as _, px, AnyElement, AppContext as _, Context, Entity,
     EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -20,6 +20,7 @@ use gpui_component::{
 };
 
 use super::{
+    multipart::MultipartEditor,
     rows::{RowsChanged, RowsEditor},
     theme,
 };
@@ -99,6 +100,8 @@ pub struct Reload;
 pub struct RequestPanel {
     session: Entity<Session>,
     path: PathBuf,
+    /// The folder of the collection; relative file paths start there.
+    collection: Option<PathBuf>,
     doc: Document,
     original: Document,
     /// The text of the file as last read or written.
@@ -111,6 +114,7 @@ pub struct RequestPanel {
     headers: Entity<RowsEditor>,
     vars: Entity<RowsEditor>,
     body: Entity<EditorState>,
+    multipart: Entity<MultipartEditor>,
     auth: Vec<AuthField>,
 
     request_tab: RequestTab,
@@ -146,6 +150,11 @@ fn language_for(mode: &str) -> &'static str {
     }
 }
 
+/// The body modes edited as free text.
+fn is_text_mode(mode: &str) -> bool {
+    matches!(mode, "json" | "text" | "xml")
+}
+
 fn dictionary(doc: &Document, block: &str) -> Vec<KeyValue> {
     doc.entries(block).iter().map(KeyValue::from).collect()
 }
@@ -154,6 +163,7 @@ impl RequestPanel {
     pub fn new(
         session: Entity<Session>,
         path: PathBuf,
+        collection: Option<PathBuf>,
         source: String,
         doc: Document,
         window: &mut Window,
@@ -233,13 +243,24 @@ impl RequestPanel {
         subscriptions.push(cx.subscribe(&body, |this, body, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let mode = this.doc.body_mode().to_string();
-                if mode != "none" {
+                if is_text_mode(&mode) {
                     let text = body.read(cx).value();
                     draft::set_body(&mut this.doc, &mode, &text);
                     cx.notify();
                 }
             }
         }));
+
+        let multipart = cx.new(|cx| {
+            MultipartEditor::new(collection.clone(), draft::multipart_rows(&doc), window, cx)
+        });
+        subscriptions.push(
+            cx.subscribe(&multipart, |this, editor, _: &RowsChanged, cx| {
+                let rows = editor.read(cx).values(cx);
+                draft::set_multipart(&mut this.doc, &rows);
+                cx.notify();
+            }),
+        );
 
         let auth = AUTH_FIELDS
             .iter()
@@ -281,6 +302,7 @@ impl RequestPanel {
         RequestPanel {
             session,
             path,
+            collection,
             original: doc.clone(),
             doc,
             source,
@@ -291,6 +313,7 @@ impl RequestPanel {
             headers,
             vars,
             body,
+            multipart,
             auth,
             request_tab,
             response_tab: ResponseTab::Response,
@@ -395,7 +418,7 @@ impl RequestPanel {
         let client = session.client.clone();
 
         self.sent = None;
-        let started = prepare(&self.doc, &vars)
+        let started = prepare_in(&self.doc, &vars, self.collection.as_deref())
             .map_err(|e| e.to_string())
             .and_then(|prepared| {
                 let client = client.ok_or("the HTTP client could not be created")?;
@@ -648,6 +671,14 @@ impl RequestPanel {
                     ))
                     .child(if mode == "none" {
                         div().text_color(muted).child("No body").into_any_element()
+                    } else if mode == draft::MULTIPART {
+                        div()
+                            .id("multipart-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(self.multipart.clone())
+                            .into_any_element()
                     } else if !supported {
                         div()
                             .text_color(muted)
@@ -904,10 +935,21 @@ fn describe(request: &Request) -> String {
         };
         out.push_str(&format!("> {name}: {value}\n"));
     }
-    if let Some(body) = &request.body {
-        out.push('\n');
-        let body = response::display_body(None, body);
-        out.extend(body.text.chars().take(4000));
+    match &request.body {
+        Some(Body::Bytes(bytes)) => {
+            out.push('\n');
+            let body = response::display_body(None, bytes);
+            out.extend(body.text.chars().take(4000));
+        }
+        Some(Body::Multipart { parts, .. }) => {
+            out.push('\n');
+            let lines = parts.iter().map(|part| match &part.data {
+                PartData::Text(text) => format!("{}: {text}\n", part.name),
+                PartData::File(path) => format!("{}: @file({})\n", part.name, path.display()),
+            });
+            out.extend(lines.collect::<String>().chars().take(4000));
+        }
+        None => {}
     }
     out
 }
