@@ -1,0 +1,26 @@
+[package]
+name = "brusso-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "HTTP runner for Brusso: {{variable}} interpolation and request execution"
+
+[dependencies]
+brusso-bru.workspace = true
+thiserror.workspace = true
+base64 = "0.22"
+url = "2.5"
+percent-encoding = "2.3"
+reqwest = { version = "0.13", default-features = false, features = [
+    "rustls",
+    "http2",
+    "charset",
+    "system-proxy",
+    "gzip",
+    "brotli",
+    "deflate",
+] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util", "time"] }

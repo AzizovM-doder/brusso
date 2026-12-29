@@ -1,0 +1,17 @@
+meta {
+  name: Update post
+  type: http
+  seq: 1
+}
+
+put {
+  url: {{baseUrl}}/posts/1
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "title": "Brusso"
+  }
+}

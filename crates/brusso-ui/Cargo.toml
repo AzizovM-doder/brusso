@@ -1,0 +1,27 @@
+[package]
+name = "brusso-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "GPUI desktop interface for Brusso"
+
+[[bin]]
+name = "brusso"
+path = "src/main.rs"
+
+[dependencies]
+brusso-bru.workspace = true
+brusso-http.workspace = true
+# Exact pins: GPUI's API changes between releases.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland"] }
+gpui-component = { version = "=1.2.0", features = ["tree-sitter"] }
+gpui-kit-assets = "=1.2.0"
+serde = "1"
+serde_json = "1"
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }

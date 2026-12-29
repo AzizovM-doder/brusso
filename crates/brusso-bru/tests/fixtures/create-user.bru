@@ -1,0 +1,58 @@
+meta {
+  name: Create user
+  type: http
+  seq: 2
+}
+
+post {
+  url: https://example.com/users
+  body: json
+  auth: none
+}
+
+headers {
+  content-type: application/json
+  @description('''
+    two
+    lines
+  ''')
+  x-multi: '''
+    first
+    second
+  '''
+}
+
+body:json {
+  {
+    "name": "Али",
+    "nested": {
+      "a": [1, 2]
+    }
+  }
+  
+  }
+}
+
+script:pre-request {
+  req.setHeader("x", "1");
+  
+  if (true) {
+  }
+}
+
+script:post-response {
+  bru.setVar("a", res.body.a);
+}
+
+tests {
+  test("ok", function () {
+    expect(res.status).to.equal(201);
+  });
+}
+
+docs {
+  # Create user
+  
+  }
+  Creates a user.
+}

@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["crates/brusso-bru", "crates/brusso-http", "crates/brusso-ui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+brusso-bru = { path = "crates/brusso-bru" }
+brusso-http = { path = "crates/brusso-http" }
+thiserror = "2"
+
+[profile.dev]
+# Smaller debug artifacts and less linker RAM on 8 GB machines.
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

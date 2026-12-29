@@ -1,0 +1,10 @@
+[package]
+name = "brusso-bru"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Parser and serializer for Bruno's .bru files"
+
+[dependencies]
+thiserror.workspace = true

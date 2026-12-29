@@ -1,0 +1,50 @@
+meta {
+  name: Get users
+  type: http
+  seq: 1
+  tags: [
+    smoke
+    users
+  ]
+}
+
+get {
+  url: {{baseUrl}}/users/:id?limit=10
+  body: none
+  auth: bearer
+}
+
+params:query {
+  limit: 10
+  ~debug: true
+}
+
+params:path {
+  id: 42
+}
+
+headers {
+  @description('Wanted format')
+  accept: application/json
+  "x key: \"odd\" {name}": v
+  x-empty: 
+  ~x-off: no
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+vars:pre-request {
+  limit: 10
+  @scratch: 1
+}
+
+vars:post-response {
+  userId: res.body.id
+}
+
+assert {
+  res.status: eq 200
+  ~"res.body.items[0] name": isString
+}

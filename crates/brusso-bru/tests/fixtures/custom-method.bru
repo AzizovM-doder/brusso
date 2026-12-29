@@ -1,0 +1,20 @@
+meta {
+  name: Purge
+  type: http
+  seq: 4
+}
+
+http {
+  method: purge
+  url: https://example.com/cache
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  note: '''
+    line one
+    line two
+  ''' @contentType(text/plain)
+  file: @file(a.png|b.png)
+}

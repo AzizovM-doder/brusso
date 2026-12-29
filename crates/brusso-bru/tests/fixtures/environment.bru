@@ -1,0 +1,14 @@
+vars {
+  baseUrl: http://localhost:3000
+  pem: '''
+    -----BEGIN-----
+    abc
+    -----END-----
+  '''
+  ~old: x
+}
+vars:secret [
+  token,
+  ~password
+]
+color: #2563eb

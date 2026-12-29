@@ -1,0 +1,247 @@
+//! A Bruno collection folder as the sidebar shows it.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use brusso_bru::Environment;
+
+/// Folders nested deeper than this are not read.
+const MAX_DEPTH: usize = 32;
+/// Larger files are listed with an error instead of being parsed.
+const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct Collection {
+    pub root: PathBuf,
+    /// `name` in `bruno.json`, otherwise the folder name.
+    pub name: String,
+    pub items: Vec<Item>,
+    /// `environments/*.bru`, by name.
+    pub environments: Vec<EnvironmentFile>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnvironmentFile {
+    pub name: String,
+    pub environment: Environment,
+}
+
+#[derive(Debug, Clone)]
+pub enum Item {
+    Folder(Folder),
+    Request(RequestEntry),
+}
+
+#[derive(Debug, Clone)]
+pub struct Folder {
+    pub name: String,
+    pub path: PathBuf,
+    /// `meta.seq` of `folder.bru`.
+    pub seq: Option<u32>,
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RequestEntry {
+    /// `meta.name`, otherwise the file name.
+    pub name: String,
+    pub path: PathBuf,
+    /// Upper-cased; `None` if the file is not an HTTP request.
+    pub method: Option<String>,
+    pub seq: Option<u32>,
+    /// Why the file could not be read.
+    pub error: Option<String>,
+}
+
+/// One visible line of the sidebar tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub depth: usize,
+    pub name: String,
+    pub path: PathBuf,
+    pub kind: RowKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowKind {
+    Folder {
+        open: bool,
+    },
+    Request {
+        method: Option<String>,
+        broken: bool,
+    },
+}
+
+impl Collection {
+    pub fn open(root: &Path) -> std::io::Result<Self> {
+        let root = root.canonicalize()?;
+        let items = read_folder(&root, 0)?;
+        let name = bruno_json_name(&root).unwrap_or_else(|| file_name(&root));
+        let environments = read_environments(&root.join("environments"));
+        Ok(Collection {
+            root,
+            name,
+            items,
+            environments,
+        })
+    }
+
+    /// The tree flattened in display order, skipping `collapsed` folders.
+    pub fn rows(&self, collapsed: &HashSet<PathBuf>) -> Vec<Row> {
+        let mut rows = Vec::new();
+        push_rows(&self.items, 0, collapsed, &mut rows);
+        rows
+    }
+}
+
+fn push_rows(items: &[Item], depth: usize, collapsed: &HashSet<PathBuf>, rows: &mut Vec<Row>) {
+    for item in items {
+        match item {
+            Item::Folder(folder) => {
+                let open = !collapsed.contains(&folder.path);
+                rows.push(Row {
+                    depth,
+                    name: folder.name.clone(),
+                    path: folder.path.clone(),
+                    kind: RowKind::Folder { open },
+                });
+                if open {
+                    push_rows(&folder.items, depth + 1, collapsed, rows);
+                }
+            }
+            Item::Request(request) => rows.push(Row {
+                depth,
+                name: request.name.clone(),
+                path: request.path.clone(),
+                kind: RowKind::Request {
+                    method: request.method.clone(),
+                    broken: request.error.is_some(),
+                },
+            }),
+        }
+    }
+}
+
+/// Folders first, then requests; each by `seq`, then by name.
+fn read_folder(path: &Path, depth: usize) -> std::io::Result<Vec<Item>> {
+    let mut folders = Vec::new();
+    let mut requests = Vec::new();
+    for entry in std::fs::read_dir(path)? {
+        let Ok(entry) = entry else { continue };
+        // `file_type` does not follow symlinks, so links cannot form a loop.
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        let name = file_name(&path);
+        if kind.is_dir() {
+            let skipped = name.starts_with('.')
+                || name == "node_modules"
+                || (depth == 0 && name == "environments");
+            if !skipped && depth < MAX_DEPTH {
+                folders.push(read_subfolder(path, name, depth + 1));
+            }
+        } else if kind.is_file()
+            && path.extension().is_some_and(|e| e == "bru")
+            && name != "folder.bru"
+            && name != "collection.bru"
+        {
+            requests.push(read_request(path));
+        }
+    }
+    folders.sort_by_cached_key(|f| (f.seq.unwrap_or(u32::MAX), f.name.to_lowercase()));
+    requests.sort_by_cached_key(|r| (r.seq.unwrap_or(u32::MAX), r.name.to_lowercase()));
+    Ok(folders
+        .into_iter()
+        .map(Item::Folder)
+        .chain(requests.into_iter().map(Item::Request))
+        .collect())
+}
+
+fn read_subfolder(path: PathBuf, file_name: String, depth: usize) -> Folder {
+    let settings = read_document(&path.join("folder.bru")).ok();
+    let meta = |key: &str| settings.as_ref().and_then(|d| d.get("meta", key));
+    Folder {
+        name: meta("name").map(str::to_string).unwrap_or(file_name),
+        seq: meta("seq").and_then(|s| s.parse().ok()),
+        // An unreadable folder stays visible, but empty.
+        items: read_folder(&path, depth).unwrap_or_default(),
+        path,
+    }
+}
+
+fn read_request(path: PathBuf) -> RequestEntry {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match read_document(&path) {
+        Ok(doc) => RequestEntry {
+            name: doc.name().map(str::to_string).unwrap_or(stem),
+            method: doc.method(),
+            seq: doc.get("meta", "seq").and_then(|s| s.parse().ok()),
+            error: None,
+            path,
+        },
+        Err(error) => RequestEntry {
+            name: stem,
+            method: None,
+            seq: None,
+            error: Some(error),
+            path,
+        },
+    }
+}
+
+/// Reads and parses one `.bru` file; the error is ready to show.
+pub fn read_document(path: &Path) -> Result<brusso_bru::Document, String> {
+    read_source(path).map(|(_, document)| document)
+}
+
+/// [`read_document`], also returning the text of the file, which saving needs.
+pub fn read_source(path: &Path) -> Result<(String, brusso_bru::Document), String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".to_string());
+    }
+    if meta.len() > MAX_FILE_SIZE {
+        return Err("the file is larger than 5 MB".to_string());
+    }
+    let source = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let document = brusso_bru::parse(&source).map_err(|e| e.to_string())?;
+    Ok((source, document))
+}
+
+fn read_environments(path: &Path) -> Vec<EnvironmentFile> {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return Vec::new();
+    };
+    let mut environments: Vec<EnvironmentFile> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "bru"))
+        .filter_map(|path| {
+            let document = read_document(&path).ok()?;
+            Some(EnvironmentFile {
+                name: path.file_stem()?.to_string_lossy().into_owned(),
+                environment: Environment::from(&document),
+            })
+        })
+        .collect();
+    environments.sort_by_cached_key(|e| e.name.to_lowercase());
+    environments
+}
+
+fn bruno_json_name(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join("bruno.json")).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let name = json.get("name")?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
