@@ -2,17 +2,19 @@
 
 Клиенти desktop барои API бо Rust, мувофиқ бо файлҳои `.bru`-и Bruno.
 
-## Ҳолат: Phase 1, 2 ва 3
+## Crate-ҳо
 
 | Crate | Чӣ мекунад |
 |---|---|
-| `crates/brusso-bru` | Parser ва serializer-и `.bru` (request ва environment), навсозии файл бе талаф |
-| `crates/brusso-http` | `{{var}}`, сохтани request, иҷро бо `reqwest`/`tokio` |
+| `crates/brusso-bru` | Parser ва serializer-и `.bru`, навсозии файл бе талаф |
+| `crates/brusso-http` | `{{var}}`, body, auth, redirect, cookie, фиристодан (`reqwest`/`tokio`) |
+| `crates/brusso-script` | Script, test, assert ва vars дар QuickJS (`rquickjs`) |
+| `crates/brusso-run` | Collection, мерос аз collection/folder, иҷрои request, Runner, танзимот |
 | `crates/brusso-ui` | Барномаи desktop бо `gpui =0.3.0` ва `gpui-component =1.2.0` |
 
 ## Насб ва оғоз (Linux)
 
-Rust 1.85 ё навтар лозим аст. Ман танҳо бо Rust 1.100 дар Ubuntu 24.04 санҷидам.
+Rust 1.87 ё навтар лозим аст. Ман танҳо бо Rust 1.100 дар Ubuntu 24.04 санҷидам.
 
 Ubuntu / Debian:
 
@@ -40,22 +42,53 @@ cargo build --release -p brusso-ui
 Бори аввал build дар 4 ядро тақрибан 8 дақиқа гирифт. Агар RAM нарасад,
 `-j 2`-ро илова кунед.
 
-Дар demo environment-и `demo`-ро интихоб кунед (боло, тарафи рост). Он ба
+Барои санҷиш environment-и `demo`-ро интихоб кунед (боло, тарафи рост). Он ба
 `jsonplaceholder.typicode.com` мефиристад, ки server-и санҷишии оммавӣ аст.
 
-## UI: чӣ кор мекунад
+## Чӣ кор мекунад
 
-- Кушодани папкаи collection (аз меню ё `brusso <папка>`), дарахти `.bru`.
-- Environment, методҳо, URL (Enter мефиристад), Params (query ва path),
-  Body (json, text, xml, multipartForm), Headers, Auth (basic, bearer, apikey),
-  Vars.
-- Send ва Cancel; status, `ms`, андоза, JSON-и формат кардашуда, Headers,
-  Timeline.
-- Мавзӯи равшан ва торик.
-- `Ctrl+S` ё тугмаи **Save**: нигоҳ доштани request-и кушода ба файл.
-- `Ctrl+Enter`: фиристодани request-и кушода аз ҳар ҷо.
-- Бастани тиреза бо тағйироти нигоҳнадошта: **Cancel**, **Close without
-  saving** ё **Save and close**.
+**Request**
+
+- Методҳо, URL, Params (query ва path), Headers.
+- Body: `json`, `text`, `xml`, `sparql`, `graphql`, `formUrlEncoded`,
+  `multipartForm`, `file`.
+- Auth: `basic`, `bearer`, `apikey`, `digest`, `ntlm`, `awsv4`, `oauth1`,
+  `oauth2` (client credentials, password, authorization code бо PKCE,
+  implicit; refresh), `wsse`, `akamai-edgegrid`, `inherit`.
+- Vars, Script, Assert, Tests, Docs ва Settings-и request (encodeUrl,
+  redirect, timeout).
+
+**Collection**
+
+- `collection.bru` ва `folder.bru`: headers, auth, vars, script, tests;
+  `bruno.json` (`name`, `scripts.flow`), `.env` (`{{process.env.NAME}}`).
+- Request, folder ва collection-и нав; rename, duplicate, delete (клики рост
+  дар дарахт), ҷустуҷӯ, tab-ҳо.
+- Таҳрири environment ва secret variable-ҳо.
+- **Runner**: ҳама request-ҳои collection ё folder, бо натиҷаи тестҳо,
+  `setNextRequest`, `skipRequest`, `stopExecution`.
+
+**Барнома**
+
+- Settings: санҷиши SSL/TLS, cookie, timeout, proxy, хомӯш кардани script,
+  таваққуфи Runner.
+- Мавзӯи равшан/торик ва collection-ҳои охирин нигоҳ дошта мешаванд.
+- Shortcut: `Ctrl+Enter` фиристодан, `Ctrl+S` нигоҳ доштан, `Ctrl+N` request-и
+  нав, `Ctrl+W` бастани tab.
+
+## Script, Assert, Tests
+
+- Объектҳо: `bru`, `req`, `res`, `test`, `expect`, `assert` (chai), `console`.
+- `bru.sendRequest`, `bru.runRequest`, `bru.sleep`, `bru.setVar/setEnvVar/…`.
+- `require`: `chai`, `lodash`, `crypto-js`, `moment`, `uuid`, `nanoid`, `axios`
+  (shim-и оддӣ) ва файлҳои `.js`/`.json`-и дохили collection.
+- Script дар sandbox аст: ба файлҳои берун аз collection роҳ надорад. Аммо он
+  метавонад request фиристад, аз ин рӯ **script-и collection-и бегона
+  variable ва secret-ҳои шуморо ба берун фиристода метавонад**. Пеш аз Send онро
+  хонед ё дар Settings script-ро хомӯш кунед.
+- `bru.setEnvVar` танҳо то бастани барнома мемонад, ба файл навишта намешавад.
+- Нест: package-ҳои дигари npm, `jsonSchema`, `bru.visualize`, `res.jq`,
+  `bru.cookies.jar()`, `req.onFail`.
 
 ## Form-data (`multipartForm`)
 
@@ -87,80 +120,56 @@ cargo build --release -p brusso-ui
   интихоб кунед.
 - Файли read-only навишта намешавад.
 
-## UI: ҳанӯз нест
+## Фарқ аз Bruno
 
-- Агар барнома бо сигнал (масалан `kill`) ё ҳангоми баромадан аз система
-  қатъ шавад, пурсиши тағйироти нигоҳнадошта намебарояд.
-- Танҳо request нигоҳ дошта мешавад; environment-ҳо аз UI таҳрир намешаванд.
-- Майдонҳои яксатра сатри навро нишон намедиҳанд. Қимати бисёрсатра нигоҳ
-  дошта мешавад, то худи ҳамон майдонро тағйир надиҳед.
-- Тугмаҳои Runner ва Settings ғайрифаъоланд.
-- Script, Assert ва Tests танҳо хонда мешаванд, иҷро намешаванд.
-- Мавзӯъ дар оғоз ҳамеша равшан аст ва интихоб нигоҳ дошта намешавад; рӯйхати
-  папкаҳои охирин низ.
-- Рангҳо ба Bruno наздиканд, вале аз код ё файлҳои Bruno гирифта нашудаанд, пас
-  тарҳ 1:1-и дақиқ нест.
+- Redirect ба host-и дигар header-и `Authorization`-ро намебарад, агар
+  `forwardAuthorizationHeader: true` набошад (Bruno онро пешфарз мебарад).
+- `{{process.env.X}}` танҳо аз `.env`-и collection гирифта мешавад, на аз
+  муҳити система.
+- OAuth 2 authorization code/implicit: саҳифаи воридшавӣ дар browser-и система
+  кушода мешавад, ва callback URL бояд `http://localhost:PORT/...` бошад.
+- Secret variable-ҳо дар `~/.config/brusso/secrets.json` **бе рамзгузорӣ**
+  (permission 0600) нигоҳ дошта мешаванд.
+- Намуди UI ба Bruno танҳо наздик аст: ранг ва тарҳ аз код ё файлҳои Bruno
+  гирифта нашудаанд.
+
+## Ҳанӯз нест
+
+- gRPC, WebSocket; формати нави YAML (OpenCollection).
+- Import/export (Postman, OpenAPI), Git дар UI, code generator, response
+  examples, global environment.
+- Client certificate ва proxy-и алоҳидаи collection аз `bruno.json`.
+- Runner: iteration бо CSV/JSON ва ҳисобот; CLI.
+- Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
+  намебарояд.
 
 ## Суръат ва RAM
 
-Release build, Ubuntu 24.04, 4 vCPU Intel Xeon 2.30 GHz, X11-и виртуалӣ
-(Xvfb 1280x800), бе GPU (Vulkan-и software, lavapipe), demo collection.
+Release build, Ubuntu 24.04, 4 vCPU, X11-и виртуалӣ (Xvfb 1280x800), бе GPU
+(software Vulkan), demo collection.
 
 | Чӣ | Натиҷа |
 |---|---|
-| Оғоз, бори аввал (page cache тоза), 5 маротиба | 305–365 ms |
-| Оғоз, такрорӣ, 10 маротиба | 125–145 ms |
-| RAM (PSS) баъд аз 30 сония бекорӣ | 147 MB |
-| RAM (PSS) баъд аз як request | 161 MB |
-| CPU дар бекорӣ | тақрибан 0.6% |
-| Ҳаҷми binary | 45 MB |
+| Оғоз (аз `exec` то пайдо шудани дарахт), 5 маротиба | 267–296 ms |
+| RAM (PSS) баъд аз 30 сония бекорӣ | 157 MB |
+| Ҳаҷми binary | 52 MB |
 
-Вақти оғоз: аз `exec` то пайдо шудани матни sidebar дар экран. Аз RAM тақрибан
-60 MB ба `libLLVM` ва lavapipe рост меояд, ки танҳо барои software rendering
-лозиманд. Дар Wayland ва GPU-и ҳақиқӣ чен карда нашудааст.
+Дар Wayland ва GPU-и ҳақиқӣ чен карда нашудааст.
 
 ## Санҷиш
 
 ```bash
-cargo test -p brusso-bru
-cargo test -p brusso-http
-cargo test -p brusso-ui
+cargo test --workspace
 ```
 
 Тестҳо ба интернет намебароянд: server-и санҷишӣ дар `127.0.0.1` кор мекунад.
-(Бори аввал cargo crate-ҳоро аз crates.io мегирад.)
+(Бори аввал cargo crate-ҳоро аз crates.io мегирад.) Digest, NTLM, AWS v4 ва
+OAuth 1 бо мисолҳои расмии стандарт санҷида шудаанд, на бо server-и ҳақиқӣ.
 
-## Истифодаи library
+## Китобхонаҳои JavaScript
 
-```rust
-use brusso_bru::{parse, Environment};
-use brusso_http::{prepare, variables, Client};
-
-async fn run(request: &str, env: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let doc = parse(request)?;
-    let env = Environment::from(&parse(env)?);
-    let prepared = prepare(&doc, &variables(&doc, Some(&env)))?;
-    let response = Client::new()?.send(&prepared.request).await?;
-    println!("{} {} ms {} B", response.status, response.elapsed_ms(), response.size());
-    Ok(())
-}
-```
-
-## HTTP ва файлҳо: ҳанӯз нест
-
-- Body: `form-urlencoded`, `graphql`, `file`, `sparql` (хато бармегардонад).
-  Кор мекунад: `none`, `json`, `text`, `xml`, `multipartForm`.
-- Auth: `oauth1`, `oauth2`, `digest`, `ntlm`, `awsv4`, `wsse` (хато бармегардонад).
-  Кор мекунад: `basic`, `bearer`, `apikey`. `inherit` бе auth фиристода мешавад
-  ва огоҳӣ медиҳад.
-- `collection.bru`, `folder.bru` ва `bruno.json` бор карда намешаванд.
-- Блоки `settings` (timeout, redirect, encodeUrl) ба назар гирифта намешавад.
-- Изоҳҳо (`//`) дар body-и JSON тоза карда намешаванд.
-- Қимати secret variable-ҳо дар файл нест; бояд аз берун дода шавад.
-- Script, assert ва test-ҳо хонда ва нигоҳ дошта мешаванд, вале иҷро намешаванд.
-
-Барои `multipartForm` бо роҳи нисбӣ `prepare_in(&doc, &vars, Some(папка))`-ро
-истифода баред.
+`crates/brusso-script/vendor/` нусхаи chai 4.5.0, lodash 4.17.21, crypto-js
+4.2.0 ва moment 2.30.1-ро дорад (ҳама MIT, матни license дар ҳамон папка).
 
 ## Дар бораи формати `.bru`
 

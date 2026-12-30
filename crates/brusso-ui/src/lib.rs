@@ -4,9 +4,7 @@
 //! collection, editing a request, formatting a response) is plain Rust in the
 //! other modules, so it is tested without a window.
 
-pub mod collection;
-pub mod draft;
+pub use brusso_run::{collection, draft, save};
 pub mod response;
 pub mod runner;
-pub mod save;
 pub mod ui;

@@ -17,3 +17,22 @@ params:query {
 headers {
   Accept: application/json
 }
+
+assert {
+  res.status: eq 200
+  res.body: isArray
+}
+
+script:pre-request {
+  bru.setVar("started", new Date().toISOString());
+}
+
+vars:post-response {
+  firstUser: res.body[0].name
+}
+
+tests {
+  test("returns three users", function () {
+    expect(res.body).to.have.lengthOf(3);
+  });
+}

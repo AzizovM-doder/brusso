@@ -2,7 +2,7 @@
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher as _, Hasher as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::client::HttpError;
 
@@ -36,6 +36,21 @@ fn quoted(text: &str) -> String {
         .replace('"', "%22")
 }
 
+pub(crate) async fn read_file(path: &Path) -> Result<Vec<u8>, HttpError> {
+    let fail = |reason: String| HttpError::File {
+        path: path.display().to_string(),
+        reason,
+    };
+    // Refuses folders, and pipes and devices that never end.
+    let meta = tokio::fs::metadata(path)
+        .await
+        .map_err(|e| fail(e.to_string()))?;
+    if !meta.is_file() {
+        return Err(fail("not a regular file".to_string()));
+    }
+    tokio::fs::read(path).await.map_err(|e| fail(e.to_string()))
+}
+
 /// The body bytes. Files are held in memory while the request is sent.
 pub(crate) async fn encode(boundary: &str, parts: &[Part]) -> Result<Vec<u8>, HttpError> {
     let mut body = Vec::new();
@@ -48,17 +63,7 @@ pub(crate) async fn encode(boundary: &str, parts: &[Part]) -> Result<Vec<u8>, Ht
         let data = match &part.data {
             PartData::Text(text) => text.clone().into_bytes(),
             PartData::File(path) => {
-                let fail = |reason: String| HttpError::File {
-                    path: path.display().to_string(),
-                    reason,
-                };
-                // Refuses folders, and pipes and devices that never end.
-                let meta = tokio::fs::metadata(path)
-                    .await
-                    .map_err(|e| fail(e.to_string()))?;
-                if !meta.is_file() {
-                    return Err(fail("not a regular file".to_string()));
-                }
+                let data = read_file(path).await?;
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 head.push_str(&format!("; filename=\"{}\"", quoted(&name)));
                 content_type.get_or_insert_with(|| {
@@ -66,9 +71,7 @@ pub(crate) async fn encode(boundary: &str, parts: &[Part]) -> Result<Vec<u8>, Ht
                         .first_or_octet_stream()
                         .to_string()
                 });
-                tokio::fs::read(path)
-                    .await
-                    .map_err(|e| fail(e.to_string()))?
+                data
             }
         };
         head.push_str("\r\n");

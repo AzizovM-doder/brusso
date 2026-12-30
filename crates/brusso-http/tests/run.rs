@@ -195,12 +195,12 @@ fn says_what_it_cannot_do() {
         Err(PrepareError::MissingUrl)
     );
     assert_eq!(
-        prepare_source("post {\n  url: http://a\n  body: graphql\n}\n"),
-        Err(PrepareError::UnsupportedBody("graphql".into()))
+        prepare_source("post {\n  url: http://a\n  body: protobuf\n}\n"),
+        Err(PrepareError::UnsupportedBody("protobuf".into()))
     );
     assert_eq!(
-        prepare_source("get {\n  url: http://a\n  auth: oauth2\n}\n"),
-        Err(PrepareError::UnsupportedAuth("oauth2".into()))
+        prepare_source("get {\n  url: http://a\n  auth: kerberos\n}\n"),
+        Err(PrepareError::UnsupportedAuth("kerberos".into()))
     );
     assert!(matches!(
         prepare_source("get {\n  url: ftp://a\n}\n"),

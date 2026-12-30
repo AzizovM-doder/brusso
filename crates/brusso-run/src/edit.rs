@@ -1,0 +1,296 @@
+//! Creating, renaming and deleting the files of a collection.
+
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+
+use brusso_bru::{parse, Block, Content, Document, Entry, Item, KeyValue, ListItem, Node};
+
+use crate::collection::read_source;
+use crate::draft;
+use crate::save;
+
+/// A file or folder name made from what the user typed.
+pub fn file_name(name: &str) -> io::Result<String> {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .take(120)
+        .collect();
+    let cleaned = cleaned.trim_matches(['.', ' ']).to_string();
+    if cleaned.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the name is empty",
+        ));
+    }
+    Ok(cleaned)
+}
+
+/// Writes a file that must not exist yet.
+fn create(path: &Path, text: &str) -> io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(text.as_bytes())
+}
+
+fn dict(name: &str, pairs: &[(&str, &str)]) -> Node {
+    Node {
+        blank_lines_before: 0,
+        item: Item::Block(Block {
+            name: name.to_string(),
+            content: Content::Dict(pairs.iter().map(|(n, v)| Entry::new(*n, *v)).collect()),
+        }),
+    }
+}
+
+fn render(mut nodes: Vec<Node>) -> io::Result<String> {
+    for node in nodes.iter_mut().skip(1) {
+        node.blank_lines_before = 1;
+    }
+    Document { nodes, crlf: false }
+        .to_bru()
+        .map_err(io::Error::other)
+}
+
+/// One past the highest `seq` of the requests in `folder`.
+fn next_seq(folder: &Path) -> u32 {
+    let highest = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_str()?.to_string();
+            let path = if path.is_dir() {
+                path.join("folder.bru")
+            } else if name == "folder.bru" || name == "collection.bru" {
+                return None;
+            } else {
+                path
+            };
+            let (_, document) = read_source(&path).ok()?;
+            document.get("meta", "seq")?.parse::<u32>().ok()
+        })
+        .max();
+    highest.map_or(1, |n| n.saturating_add(1))
+}
+
+/// Creates an empty request and returns its file.
+pub fn new_request(folder: &Path, name: &str) -> io::Result<PathBuf> {
+    let file = folder.join(format!("{}.bru", file_name(name)?));
+    if matches!(
+        file.file_name().and_then(|n| n.to_str()),
+        Some("folder.bru" | "collection.bru")
+    ) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "this name is reserved",
+        ));
+    }
+    let seq = next_seq(folder).to_string();
+    let text = render(vec![
+        dict(
+            "meta",
+            &[("name", name.trim()), ("type", "http"), ("seq", &seq)],
+        ),
+        dict("get", &[("url", ""), ("body", "none"), ("auth", "inherit")]),
+    ])?;
+    create(&file, &text)?;
+    Ok(file)
+}
+
+pub fn new_folder(parent: &Path, name: &str) -> io::Result<PathBuf> {
+    let folder = parent.join(file_name(name)?);
+    let seq = next_seq(parent).to_string();
+    fs::create_dir(&folder)?;
+    let text = render(vec![dict("meta", &[("name", name.trim()), ("seq", &seq)])])?;
+    create(&folder.join("folder.bru"), &text)?;
+    Ok(folder)
+}
+
+/// Makes `parent/name` a new collection.
+pub fn new_collection(parent: &Path, name: &str) -> io::Result<PathBuf> {
+    let folder = parent.join(file_name(name)?);
+    fs::create_dir(&folder)?;
+    let manifest = serde_json::json!({
+        "version": "1",
+        "name": name.trim(),
+        "type": "collection",
+        "ignore": ["node_modules", ".git"],
+    });
+    let text = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
+    create(&folder.join("bruno.json"), &text)?;
+    Ok(folder)
+}
+
+/// `collection.bru` or `folder.bru` of `folder`, created empty if missing.
+pub fn settings_file(folder: &Path, root: bool) -> io::Result<PathBuf> {
+    let file = folder.join(if root { "collection.bru" } else { "folder.bru" });
+    if !file.exists() {
+        let name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let node = if root {
+            dict("auth", &[("mode", "none")])
+        } else {
+            dict("meta", &[("name", &name)])
+        };
+        create(&file, &render(vec![node])?)?;
+    }
+    Ok(file)
+}
+
+fn set_name(file: &Path, name: &str) -> io::Result<()> {
+    let (source, mut document) = read_source(file).map_err(io::Error::other)?;
+    draft::set_field(&mut document, "meta", "name", name);
+    save::save(file, &document, &source, false).map_err(io::Error::other)?;
+    Ok(())
+}
+
+/// Renames a request or a folder, both on disk and in `meta.name`.
+pub fn rename(path: &Path, name: &str) -> io::Result<PathBuf> {
+    let clean = file_name(name)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("nothing to rename"))?;
+    let is_folder = path.is_dir();
+    let target = if is_folder {
+        parent.join(&clean)
+    } else {
+        parent.join(format!("{clean}.bru"))
+    };
+    if target != path && target.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "something else already has this name",
+        ));
+    }
+    if is_folder {
+        let file = settings_file(path, false)?;
+        set_name(&file, name.trim())?;
+    } else {
+        set_name(path, name.trim())?;
+    }
+    fs::rename(path, &target)?;
+    Ok(target)
+}
+
+/// Copies a request next to itself.
+pub fn duplicate(file: &Path) -> io::Result<PathBuf> {
+    let (source, mut document) = read_source(file).map_err(io::Error::other)?;
+    let parent = file
+        .parent()
+        .ok_or_else(|| io::Error::other("nothing to copy"))?;
+    let stem = file
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = document.name().unwrap_or(&stem).to_string();
+    let (number, target) = (1..1000)
+        .map(|n| {
+            let suffix = if n == 1 {
+                " copy".to_string()
+            } else {
+                format!(" copy {n}")
+            };
+            (suffix.clone(), parent.join(format!("{stem}{suffix}.bru")))
+        })
+        .find(|(_, target)| !target.exists())
+        .ok_or_else(|| io::Error::other("too many copies"))?;
+    draft::set_field(&mut document, "meta", "name", &format!("{name}{number}"));
+    draft::set_field(&mut document, "meta", "seq", &next_seq(parent).to_string());
+    create(
+        &target,
+        &document.update(&source).map_err(io::Error::other)?,
+    )?;
+    Ok(target)
+}
+
+/// Removes a request, or a folder with everything in it. `root` guards against
+/// removing anything outside the collection, or the collection itself.
+pub fn delete(root: &Path, path: &Path) -> io::Result<()> {
+    let inside = path.canonicalize()?;
+    if inside == root.canonicalize()? || !inside.starts_with(root.canonicalize()?) {
+        return Err(io::Error::other("not inside the collection"));
+    }
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+pub fn environment_file(root: &Path, name: &str) -> io::Result<PathBuf> {
+    Ok(root
+        .join("environments")
+        .join(format!("{}.bru", file_name(name)?)))
+}
+
+/// Writes an environment's variables and the names of its secrets. Other
+/// blocks of an existing file are kept.
+pub fn save_environment(
+    root: &Path,
+    name: &str,
+    variables: &[KeyValue],
+    secrets: &[KeyValue],
+) -> io::Result<()> {
+    let file = environment_file(root, name)?;
+    fs::create_dir_all(root.join("environments"))?;
+    let existing = match fs::read_to_string(&file) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let source = existing.clone().unwrap_or_default();
+    let mut document = parse(&source).map_err(io::Error::other)?;
+    let variables: Vec<KeyValue> = variables
+        .iter()
+        .filter(|v| !v.name.is_empty())
+        .cloned()
+        .collect();
+    draft::set_rows(&mut document, "vars", &variables);
+    let items: Vec<ListItem> = secrets
+        .iter()
+        .filter(|s| !s.name.is_empty())
+        .map(|s| ListItem {
+            annotations: Vec::new(),
+            name: s.name.clone(),
+            enabled: s.enabled,
+        })
+        .collect();
+    let at = document
+        .nodes
+        .iter()
+        .position(|n| matches!(&n.item, Item::Block(b) if b.name == "vars:secret"));
+    let block = Item::Block(Block {
+        name: "vars:secret".to_string(),
+        content: Content::List(items.clone()),
+    });
+    match at {
+        Some(at) if items.is_empty() => {
+            document.nodes.remove(at);
+        }
+        Some(at) => document.nodes[at].item = block,
+        None if items.is_empty() => {}
+        None => document.nodes.push(Node {
+            blank_lines_before: usize::from(!document.nodes.is_empty()),
+            item: block,
+        }),
+    }
+    match existing {
+        Some(source) => {
+            save::save(&file, &document, &source, false).map_err(io::Error::other)?;
+        }
+        None => create(&file, &document.to_bru().map_err(io::Error::other)?)?,
+    }
+    Ok(())
+}

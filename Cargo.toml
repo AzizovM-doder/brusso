@@ -1,16 +1,24 @@
 [workspace]
 resolver = "2"
-members = ["crates/brusso-bru", "crates/brusso-http", "crates/brusso-ui"]
+members = [
+    "crates/brusso-bru",
+    "crates/brusso-http",
+    "crates/brusso-script",
+    "crates/brusso-run",
+    "crates/brusso-ui",
+]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.87"
 publish = false
 
 [workspace.dependencies]
 brusso-bru = { path = "crates/brusso-bru" }
 brusso-http = { path = "crates/brusso-http" }
+brusso-script = { path = "crates/brusso-script" }
+brusso-run = { path = "crates/brusso-run" }
 thiserror = "2"
 
 [profile.dev]

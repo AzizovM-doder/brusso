@@ -1,0 +1,670 @@
+//! Running one request the way Bruno does: inherited settings, pre-request
+//! scripts, the exchange, then post-response variables, scripts, assertions
+//! and tests.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use brusso_bru::{Document, Environment};
+use brusso_http::{prepare_in, Body, Client, PartData, Request, Response, Variables};
+use brusso_script::{
+    Host, Input, Job, Log, Output, PathParam, Scopes, ScriptRequest, ScriptResponse, TestResult,
+    Variable,
+};
+use serde_json::{Map, Value};
+use tokio::runtime::Handle;
+
+use crate::collection::{self, read_document};
+use crate::draft;
+use crate::inherit::Chain;
+
+/// How deep `bru.runRequest` may nest.
+const MAX_NESTING: u8 = 5;
+
+/// What scripts keep between requests while the application runs.
+#[derive(Debug, Clone, Default)]
+pub struct State(Arc<Mutex<Stored>>);
+
+#[derive(Debug, Default)]
+struct Stored {
+    runtime: Map<String, Value>,
+    global: Map<String, Value>,
+    /// `bru.setEnvVar` changes per environment; `None` is a deleted name.
+    env: std::collections::HashMap<String, Map<String, Value>>,
+    collection: std::collections::HashMap<PathBuf, Map<String, Value>>,
+}
+
+/// Records what `after` changed compared to `before`; `null` marks a removal.
+fn record(
+    changes: &mut Map<String, Value>,
+    before: &Map<String, Value>,
+    after: &Map<String, Value>,
+) {
+    for (name, value) in after {
+        if before.get(name) != Some(value) {
+            changes.insert(name.clone(), value.clone());
+        }
+    }
+    for name in before.keys() {
+        if !after.contains_key(name) {
+            changes.insert(name.clone(), Value::Null);
+        }
+    }
+}
+
+fn overlay(base: &mut Map<String, Value>, changes: Option<&Map<String, Value>>) {
+    for (name, value) in changes.into_iter().flatten() {
+        if value.is_null() {
+            base.remove(name);
+        } else {
+            base.insert(name.clone(), value.clone());
+        }
+    }
+}
+
+impl State {
+    fn lock(&self) -> MutexGuard<'_, Stored> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Forgets everything scripts have set.
+    pub fn clear(&self) {
+        *self.lock() = Stored::default();
+    }
+
+    pub fn runtime_vars(&self) -> Map<String, Value> {
+        self.lock().runtime.clone()
+    }
+}
+
+/// Where and how a request runs.
+#[derive(Clone)]
+pub struct Context {
+    pub client: Client,
+    /// The collection folder.
+    pub root: Option<PathBuf>,
+    pub collection_name: String,
+    pub env_name: Option<String>,
+    pub environment: Option<Environment>,
+    /// Values of the environment's secret variables, which are not in the file.
+    pub secrets: Vec<(String, String)>,
+    pub state: State,
+    /// Whether scripts, assertions and tests run at all.
+    pub scripts: bool,
+    /// Used when the request's `settings` block has no time limit.
+    pub timeout_ms: u64,
+}
+
+impl Context {
+    pub fn new(client: Client) -> Self {
+        Context {
+            client,
+            root: None,
+            collection_name: String::new(),
+            env_name: None,
+            environment: None,
+            secrets: Vec::new(),
+            state: State::default(),
+            scripts: true,
+            timeout_ms: 0,
+        }
+    }
+}
+
+/// The request that went out.
+#[derive(Debug, Clone)]
+pub struct Sent {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    /// A readable description of the body.
+    pub body: String,
+}
+
+/// Everything one run produced.
+#[derive(Debug, Clone, Default)]
+pub struct Outcome {
+    pub response: Option<Response>,
+    /// Why there is no response.
+    pub error: Option<String>,
+    pub sent: Option<Sent>,
+    pub warnings: Vec<String>,
+    pub assertions: Vec<TestResult>,
+    pub tests: Vec<TestResult>,
+    pub script_errors: Vec<String>,
+    pub logs: Vec<Log>,
+    /// A pre-request script asked not to send it.
+    pub skipped: bool,
+    /// `setNextRequest`; `Some(None)` ends the run.
+    pub next: Option<Option<String>>,
+    pub stop: bool,
+}
+
+impl Outcome {
+    /// Sent, answered, and nothing failed.
+    pub fn passed(&self) -> bool {
+        self.error.is_none()
+            && self.script_errors.is_empty()
+            && self.results().all(TestResult::passed)
+    }
+
+    pub fn results(&self) -> impl Iterator<Item = &TestResult> {
+        self.assertions.iter().chain(&self.tests)
+    }
+
+    fn absorb(&mut self, output: &Output, stage: &str) {
+        self.logs.extend(output.logs.iter().cloned());
+        self.script_errors
+            .extend(output.errors.iter().map(|e| format!("{stage}: {e}")));
+        if output.next_set {
+            self.next = Some(output.next.clone());
+        }
+        self.stop |= output.stop;
+    }
+}
+
+fn text_of(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn pairs(map: impl IntoIterator<Item = (String, String)>) -> Map<String, Value> {
+    map.into_iter()
+        .map(|(n, v)| (n, Value::String(v)))
+        .collect()
+}
+
+fn enabled(list: Vec<brusso_bru::KeyValue>) -> impl Iterator<Item = (String, String)> {
+    list.into_iter()
+        .filter(|v| v.enabled)
+        .map(|v| (v.name, v.value))
+}
+
+/// The variable scopes before any script has run.
+fn scopes(context: &Context, chain: &Chain, request: &Document) -> Scopes {
+    let env_name = context.env_name.clone().unwrap_or_default();
+    let stored = context.state.lock();
+    let mut collection = pairs(
+        chain
+            .collection
+            .iter()
+            .flat_map(|d| enabled(d.request_vars())),
+    );
+    let root = context.root.clone().unwrap_or_default();
+    overlay(&mut collection, stored.collection.get(&root));
+    let mut env = pairs(
+        context
+            .environment
+            .iter()
+            .flat_map(|e| enabled(e.variables.clone())),
+    );
+    env.extend(pairs(context.secrets.clone()));
+    overlay(&mut env, stored.env.get(&env_name));
+    Scopes {
+        global: stored.global.clone(),
+        collection,
+        env,
+        folder: pairs(chain.folders.iter().flat_map(|d| enabled(d.request_vars()))),
+        request: pairs(enabled(request.request_vars())),
+        runtime: stored.runtime.clone(),
+        process_env: pairs(context.root.iter().flat_map(|r| collection::dotenv(r))),
+    }
+}
+
+/// Keeps what scripts changed for later requests.
+fn remember(context: &Context, before: &Scopes, after: &Scopes) {
+    let env_name = context.env_name.clone().unwrap_or_default();
+    let root = context.root.clone().unwrap_or_default();
+    let mut stored = context.state.lock();
+    stored.runtime = after.runtime.clone();
+    stored.global = after.global.clone();
+    record(
+        stored.env.entry(env_name).or_default(),
+        &before.env,
+        &after.env,
+    );
+    record(
+        stored.collection.entry(root).or_default(),
+        &before.collection,
+        &after.collection,
+    );
+}
+
+fn variables(scopes: &Scopes) -> Variables {
+    let mut all = Variables::new();
+    for scope in [
+        &scopes.global,
+        &scopes.collection,
+        &scopes.env,
+        &scopes.folder,
+        &scopes.request,
+        &scopes.runtime,
+    ] {
+        all.extend(scope.iter().map(|(n, v)| (n.clone(), text_of(v))));
+    }
+    all.extend(
+        scopes
+            .process_env
+            .iter()
+            .map(|(n, v)| (format!("process.env.{n}"), text_of(v))),
+    );
+    all
+}
+
+const TEXT_MODES: [&str; 4] = ["json", "text", "xml", "sparql"];
+
+fn script_request(context: &Context, doc: &Document) -> ScriptRequest {
+    let mode = doc.body_mode().to_string();
+    let settings = doc.settings();
+    ScriptRequest {
+        name: doc.name().unwrap_or_default().to_string(),
+        method: doc.method().unwrap_or_default(),
+        url: doc.url().unwrap_or_default().to_string(),
+        headers: enabled(doc.headers()).collect(),
+        body: TEXT_MODES
+            .contains(&mode.as_str())
+            .then(|| doc.body(&mode).unwrap_or_default().to_string()),
+        body_mode: mode,
+        auth_mode: doc.auth_mode().to_string(),
+        timeout: settings.timeout_ms.unwrap_or(context.timeout_ms),
+        max_redirects: settings.max_redirects.unwrap_or(5),
+        tags: Vec::new(),
+        path_params: enabled(doc.path_params())
+            .map(|(name, value)| PathParam { name, value })
+            .collect(),
+    }
+}
+
+/// Puts what a pre-request script changed back into the request.
+fn apply(doc: &mut Document, output: &Output) {
+    if let Some(method) = &output.method {
+        draft::set_method(doc, method);
+    }
+    if let Some(url) = &output.url {
+        draft::set_url(doc, url);
+    }
+    if let Some(headers) = &output.headers {
+        let rows: Vec<brusso_bru::KeyValue> = headers
+            .iter()
+            .map(|(name, value)| brusso_bru::KeyValue {
+                name: name.clone(),
+                value: value.clone(),
+                enabled: true,
+            })
+            .collect();
+        draft::set_rows(doc, "headers", &rows);
+    }
+    if let Some(body) = &output.body {
+        let mut mode = doc.body_mode().to_string();
+        if !TEXT_MODES.contains(&mode.as_str()) {
+            mode = if serde_json::from_str::<Value>(body).is_ok() {
+                "json".to_string()
+            } else {
+                "text".to_string()
+            };
+            draft::set_body_mode(doc, &mode);
+        }
+        draft::set_body(doc, &mode, body);
+    }
+    if let Some(timeout) = output.timeout {
+        draft::set_field(doc, "settings", "timeout", &timeout.to_string());
+    }
+    if let Some(redirects) = output.max_redirects {
+        draft::set_field(doc, "settings", "maxRedirects", &redirects.to_string());
+    }
+}
+
+fn describe(request: &Request, sent_headers: &[(String, String)]) -> Sent {
+    let body = match &request.body {
+        None => String::new(),
+        Some(Body::Bytes(bytes)) => {
+            let text = String::from_utf8_lossy(bytes);
+            let mut shown: String = text.chars().take(4000).collect();
+            if shown.len() < text.len() {
+                shown.push('…');
+            }
+            shown
+        }
+        Some(Body::Multipart { parts, .. }) => parts
+            .iter()
+            .map(|part| match &part.data {
+                PartData::Text(text) => format!("{}: {text}", part.name),
+                PartData::File(path) => format!("{}: @{}", part.name, path.display()),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(Body::File(path)) => format!("@{}", path.display()),
+    };
+    Sent {
+        method: request.method.clone(),
+        url: request.url.clone(),
+        headers: sent_headers.to_vec(),
+        body,
+    }
+}
+
+/// Runs a script job off the async threads.
+async fn script(context: &Context, input: Input, job: Job, depth: u8) -> Output {
+    let host = Arc::new(ScriptHost {
+        context: context.clone(),
+        handle: Handle::current(),
+        depth,
+    });
+    let vars = input.vars.clone();
+    tokio::task::spawn_blocking(move || brusso_script::run(&input, &job, host))
+        .await
+        .unwrap_or_else(|e| Output {
+            vars,
+            errors: vec![brusso_script::ScriptError {
+                name: "Error".into(),
+                message: e.to_string(),
+            }],
+            ..Output::default()
+        })
+}
+
+struct ScriptHost {
+    context: Context,
+    handle: Handle,
+    depth: u8,
+}
+
+fn response_json(response: &Response) -> Value {
+    let headers: Map<String, Value> = response
+        .headers
+        .iter()
+        .map(|(n, v)| (n.clone(), Value::String(v.clone())))
+        .collect();
+    serde_json::json!({
+        "status": response.status,
+        "statusText": response.status_text,
+        "headers": headers,
+        "body": response.text(),
+        "responseTime": response.elapsed_ms() as u64,
+    })
+}
+
+impl Host for ScriptHost {
+    fn send(&self, request: &str) -> Result<String, String> {
+        let spec: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
+        let url = spec["url"].as_str().unwrap_or_default();
+        let url = if url.contains("://") {
+            url.to_string()
+        } else {
+            format!("http://{url}")
+        };
+        let headers = spec["headers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string())))
+            .collect();
+        let mut request = Request {
+            method: spec["method"].as_str().unwrap_or("GET").to_string(),
+            url,
+            headers,
+            body: spec["body"]
+                .as_str()
+                .map(|b| Body::Bytes(b.as_bytes().to_vec())),
+            ..Request::default()
+        };
+        // A script cannot hang the application on a silent server.
+        let timeout = spec["timeout"]
+            .as_u64()
+            .filter(|t| *t > 0)
+            .unwrap_or(60_000);
+        request.options.timeout = Some(std::time::Duration::from_millis(timeout));
+        let response = self
+            .handle
+            .block_on(self.context.client.send(&request))
+            .map_err(|e| e.to_string())?;
+        Ok(response_json(&response).to_string())
+    }
+
+    fn run(&self, path: &str) -> Result<String, String> {
+        if self.depth >= MAX_NESTING {
+            return Err("bru.runRequest is nested too deeply".to_string());
+        }
+        let root = self.context.root.as_ref().ok_or("no collection is open")?;
+        let mut file = root.join(path);
+        if file.extension().is_none_or(|e| e != "bru") {
+            file.as_mut_os_string().push(".bru");
+        }
+        let file = file
+            .canonicalize()
+            .ok()
+            .filter(|f| f.starts_with(root))
+            .ok_or_else(|| format!("there is no request `{path}` in the collection"))?;
+        let document = read_document(&file)?;
+        let outcome = self.handle.block_on(self.context.execute_nested(
+            &file,
+            &document,
+            self.depth + 1,
+        ));
+        match outcome.response {
+            Some(response) => Ok(response_json(&response).to_string()),
+            None => Err(outcome
+                .error
+                .unwrap_or_else(|| "the request was skipped".into())),
+        }
+    }
+}
+
+impl Context {
+    /// Runs `request`, whose file is `path`. Needs a Tokio runtime.
+    pub async fn execute(&self, path: &Path, request: &Document) -> Outcome {
+        self.execute_nested(path, request, 0).await
+    }
+
+    fn execute_nested<'a>(
+        &'a self,
+        path: &'a Path,
+        request: &'a Document,
+        depth: u8,
+    ) -> Pin<Box<dyn Future<Output = Outcome> + Send + 'a>> {
+        Box::pin(self.run_request(path, request, depth))
+    }
+
+    async fn run_request(&self, path: &Path, request: &Document, depth: u8) -> Outcome {
+        let mut outcome = Outcome::default();
+        let chain = match &self.root {
+            Some(root) => Chain::load(root, path),
+            None => Chain::default(),
+        };
+        outcome.warnings.extend(chain.warnings.iter().cloned());
+        let mut effective = chain.apply(request);
+        let before = scopes(self, &chain, request);
+        let sequential = self
+            .root
+            .as_ref()
+            .is_some_and(|r| collection::manifest(r).sequential_scripts);
+        let sources = |pick: fn(&Document) -> &str, sandwich: bool| -> Vec<String> {
+            let mut list: Vec<String> = chain
+                .documents()
+                .chain([request])
+                .map(|d| pick(d).to_string())
+                .collect();
+            if sandwich && !sequential {
+                list.reverse();
+            }
+            list.retain(|s| !s.trim().is_empty());
+            list
+        };
+
+        let mut input = Input {
+            req: script_request(self, &effective),
+            res: None,
+            vars: before.clone(),
+            env_name: self.env_name.clone(),
+            collection_name: self.collection_name.clone(),
+            collection_path: self
+                .root
+                .as_ref()
+                .map(|r| r.display().to_string())
+                .unwrap_or_default(),
+            cookies: self.client.cookies_for(effective.url().unwrap_or_default()),
+            execution_mode: "standalone".to_string(),
+            assertions: Vec::new(),
+        };
+
+        let pre = Job {
+            scripts: sources(Document::pre_request_script, false),
+            ..Job::default()
+        };
+        if self.scripts && !pre.is_empty() {
+            let output = script(self, input.clone(), pre, depth).await;
+            outcome.absorb(&output, "pre-request");
+            outcome.tests.extend(output.results.iter().cloned());
+            input.vars = output.vars.clone();
+            remember(self, &before, &input.vars);
+            if !output.errors.is_empty() {
+                outcome.error = Some("not sent: the pre-request script failed".to_string());
+                return outcome;
+            }
+            if output.skip {
+                outcome.skipped = true;
+                return outcome;
+            }
+            apply(&mut effective, &output);
+            input.req = script_request(self, &effective);
+        }
+
+        if effective.settings().timeout_ms.is_none() && self.timeout_ms > 0 {
+            draft::set_field(
+                &mut effective,
+                "settings",
+                "timeout",
+                &self.timeout_ms.to_string(),
+            );
+        }
+        let prepared = prepare_in(&effective, &variables(&input.vars), self.root.as_deref());
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                outcome.error = Some(error.to_string());
+                return outcome;
+            }
+        };
+        // A variable left in the address cannot be sent anywhere.
+        let address = effective.url().unwrap_or_default();
+        if let Some(name) = prepared
+            .unresolved
+            .iter()
+            .find(|name| address.contains(&format!("{{{{{name}}}}}")))
+        {
+            outcome.error = Some(format!(
+                "The URL uses {{{{{name}}}}}, which has no value. \
+                 Choose an environment that defines it."
+            ));
+            return outcome;
+        }
+        outcome.warnings.extend(prepared.warnings);
+        if !prepared.unresolved.is_empty() {
+            let names: Vec<_> = prepared.unresolved.into_iter().collect();
+            outcome
+                .warnings
+                .push(format!("unresolved variables: {}", names.join(", ")));
+        }
+
+        outcome.sent = Some(describe(&prepared.request, &prepared.request.headers));
+        let response = match self.client.send(&prepared.request).await {
+            Ok(response) => response,
+            Err(error) => {
+                outcome.error = Some(error.to_string());
+                return outcome;
+            }
+        };
+        if let Some(sent) = &mut outcome.sent {
+            sent.headers = response.sent_headers.clone();
+        }
+        outcome.response = Some(response);
+        if !self.scripts {
+            return outcome;
+        }
+
+        let response = outcome.response.as_ref();
+        input.res = response.map(|r| ScriptResponse {
+            status: r.status,
+            status_text: r.status_text.clone(),
+            headers: r.headers.clone(),
+            body: r.text().into_owned(),
+            response_time: r.elapsed_ms() as u64,
+            size: r.size(),
+            url: r.url.clone(),
+        });
+        input.req.url = prepared.request.url.clone();
+        input.cookies = self.client.cookies_for(&prepared.request.url);
+        let start = input.vars.clone();
+
+        let variables: Vec<Variable> = chain
+            .merged(request, "vars:post-response", false)
+            .into_iter()
+            .map(|v| Variable {
+                name: v.name.trim_start_matches('@').to_string(),
+                value: v.value,
+            })
+            .collect();
+        let assertions: Vec<Variable> = request
+            .assertions()
+            .into_iter()
+            .filter(|a| a.enabled)
+            .map(|a| Variable {
+                name: a.name,
+                value: a.value,
+            })
+            .collect();
+        let steps = [
+            (
+                "vars:post-response",
+                Job {
+                    variables,
+                    ..Job::default()
+                },
+            ),
+            (
+                "post-response",
+                Job {
+                    scripts: sources(Document::post_response_script, true),
+                    ..Job::default()
+                },
+            ),
+            (
+                "assert",
+                Job {
+                    assertions,
+                    ..Job::default()
+                },
+            ),
+            (
+                "tests",
+                Job {
+                    scripts: sources(Document::tests, true),
+                    ..Job::default()
+                },
+            ),
+        ];
+        for (stage, job) in steps {
+            if job.is_empty() {
+                continue;
+            }
+            input.assertions = outcome.assertions.clone();
+            let output = script(self, input.clone(), job, depth).await;
+            outcome.absorb(&output, stage);
+            if stage == "assert" {
+                outcome.assertions = output.results.clone();
+            } else {
+                outcome.tests.extend(output.results.iter().cloned());
+            }
+            input.vars = output.vars.clone();
+            if let (Some(body), Some(res)) = (output.response_body, input.res.as_mut()) {
+                res.body = body;
+            }
+        }
+        remember(self, &start, &input.vars);
+        outcome
+    }
+}

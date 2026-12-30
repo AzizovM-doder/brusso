@@ -20,6 +20,60 @@ pub struct Collection {
     pub environments: Vec<EnvironmentFile>,
 }
 
+/// What `bruno.json` says about how requests run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Manifest {
+    pub name: Option<String>,
+    /// `scripts.flow` is `sequential` instead of the default `sandwich`.
+    pub sequential_scripts: bool,
+}
+
+/// Reads `bruno.json`; a missing or broken file gives the defaults.
+pub fn manifest(root: &Path) -> Manifest {
+    let Ok(text) = std::fs::read_to_string(root.join("bruno.json")) else {
+        return Manifest::default();
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Manifest::default();
+    };
+    Manifest {
+        name: json
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string),
+        sequential_scripts: json.pointer("/scripts/flow").and_then(|v| v.as_str())
+            == Some("sequential"),
+    }
+}
+
+/// The `KEY=value` lines of the collection's `.env`, which requests read as
+/// `{{process.env.KEY}}`.
+pub fn dotenv(root: &Path) -> Vec<(String, String)> {
+    let text = std::fs::read_to_string(root.join(".env")).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.starts_with('#') {
+                return None;
+            }
+            let (key, value) = line
+                .strip_prefix("export ")
+                .unwrap_or(line)
+                .split_once('=')?;
+            let value = value.trim();
+            let unquoted = ['"', '\'']
+                .iter()
+                .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q));
+            Some((
+                key.trim().to_string(),
+                unquoted.unwrap_or(value).to_string(),
+            ))
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone)]
 pub struct EnvironmentFile {
     pub name: String,
@@ -77,7 +131,7 @@ impl Collection {
     pub fn open(root: &Path) -> std::io::Result<Self> {
         let root = root.canonicalize()?;
         let items = read_folder(&root, 0)?;
-        let name = bruno_json_name(&root).unwrap_or_else(|| file_name(&root));
+        let name = manifest(&root).name.unwrap_or_else(|| file_name(&root));
         let environments = read_environments(&root.join("environments"));
         Ok(Collection {
             root,
@@ -231,13 +285,6 @@ fn read_environments(path: &Path) -> Vec<EnvironmentFile> {
         .collect();
     environments.sort_by_cached_key(|e| e.name.to_lowercase());
     environments
-}
-
-fn bruno_json_name(root: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(root.join("bruno.json")).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let name = json.get("name")?.as_str()?.trim();
-    (!name.is_empty()).then(|| name.to_string())
 }
 
 fn file_name(path: &Path) -> String {

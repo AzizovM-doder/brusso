@@ -1,16 +1,19 @@
-//! One open request: URL bar, request pane and response pane.
+//! One open tab of a request: URL bar, request pane and response pane. The
+//! same view, without the URL and the response, edits `folder.bru` and
+//! `collection.bru`.
 
 use std::path::{Path, PathBuf};
 
-use brusso_bru::{Content, Document, Item, KeyValue};
-use brusso_http::{prepare_in, variables, Body, Client, PartData, Request};
+use brusso_bru::{Document, KeyValue};
+use brusso_run::Outcome;
 use gpui::{
-    div, prelude::FluentBuilder as _, px, AnyElement, AppContext as _, Context, Entity,
-    EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, Entity,
+    EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     h_flex, h_resizable,
     input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -20,17 +23,20 @@ use gpui_component::{
 };
 
 use super::{
+    auth::{self, Kind},
     multipart::MultipartEditor,
     rows::{RowsChanged, RowsEditor},
+    session::Session,
     theme,
 };
 use crate::{draft, response, runner, save};
 
-/// What the open collection contributes to a request.
-#[derive(Default)]
-pub struct Session {
-    pub client: Option<Client>,
-    pub environment: Option<brusso_bru::Environment>,
+/// What kind of file is being edited.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Request,
+    Folder,
+    Collection,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -43,9 +49,11 @@ enum RequestTab {
     Script,
     Assert,
     Tests,
+    Docs,
+    Settings,
 }
 
-const REQUEST_TABS: [(RequestTab, &str); 8] = [
+const REQUEST_TABS: &[(RequestTab, &str)] = &[
     (RequestTab::Params, "Params"),
     (RequestTab::Body, "Body"),
     (RequestTab::Headers, "Headers"),
@@ -54,6 +62,17 @@ const REQUEST_TABS: [(RequestTab, &str); 8] = [
     (RequestTab::Script, "Script"),
     (RequestTab::Assert, "Assert"),
     (RequestTab::Tests, "Tests"),
+    (RequestTab::Docs, "Docs"),
+    (RequestTab::Settings, "Settings"),
+];
+
+const SETTINGS_TABS: &[(RequestTab, &str)] = &[
+    (RequestTab::Headers, "Headers"),
+    (RequestTab::Auth, "Auth"),
+    (RequestTab::Vars, "Vars"),
+    (RequestTab::Script, "Script"),
+    (RequestTab::Tests, "Tests"),
+    (RequestTab::Docs, "Docs"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,44 +83,32 @@ enum ResponseTab {
     Tests,
 }
 
-const RESPONSE_TABS: [(ResponseTab, &str); 4] = [
-    (ResponseTab::Response, "Response"),
-    (ResponseTab::Headers, "Headers"),
-    (ResponseTab::Timeline, "Timeline"),
-    (ResponseTab::Tests, "Tests"),
+const RESPONSE_TABS: [ResponseTab; 4] = [
+    ResponseTab::Response,
+    ResponseTab::Headers,
+    ResponseTab::Timeline,
+    ResponseTab::Tests,
 ];
 
 enum Exchange {
     Idle,
     /// Dropping the task cancels the request.
     Sending(#[allow(dead_code)] Task<()>),
-    Done(Box<Received>),
-    Failed(String),
+    Done(Box<Done>),
 }
 
-struct Received {
-    status: u16,
-    status_text: String,
-    elapsed_ms: u128,
-    size: usize,
-    headers: Vec<(String, String)>,
+struct Done {
+    outcome: Outcome,
     note: Option<String>,
 }
 
-/// What was last sent, for the Timeline tab.
-struct Sent {
-    summary: String,
-    notices: Vec<String>,
-}
-
-/// The user wants the request read from disk again, dropping the edits.
+/// The user wants the file read from disk again, dropping the edits.
 pub struct Reload;
 
 pub struct RequestPanel {
     session: Entity<Session>,
+    kind: FileKind,
     path: PathBuf,
-    /// The folder of the collection; relative file paths start there.
-    collection: Option<PathBuf>,
     doc: Document,
     original: Document,
     /// The text of the file as last read or written.
@@ -113,14 +120,27 @@ pub struct RequestPanel {
     path_params: Entity<RowsEditor>,
     headers: Entity<RowsEditor>,
     vars: Entity<RowsEditor>,
-    body: Entity<EditorState>,
+    response_vars: Entity<RowsEditor>,
+    assertions: Entity<RowsEditor>,
+    form: Entity<RowsEditor>,
     multipart: Entity<MultipartEditor>,
-    auth: Vec<AuthField>,
+    body: Entity<EditorState>,
+    graphql: Entity<EditorState>,
+    graphql_vars: Entity<EditorState>,
+    pre_script: Entity<EditorState>,
+    post_script: Entity<EditorState>,
+    tests: Entity<EditorState>,
+    docs: Entity<EditorState>,
+    file_path: Entity<InputState>,
+    file_type: Entity<InputState>,
+    max_redirects: Entity<InputState>,
+    timeout: Entity<InputState>,
+    /// One per entry of [`auth::FIELDS`]; `None` for menus and checkboxes.
+    auth: Vec<Option<Entity<InputState>>>,
 
     request_tab: RequestTab,
     response_tab: ResponseTab,
     exchange: Exchange,
-    sent: Option<Sent>,
     response_body: Entity<EditorState>,
 
     _subscriptions: Vec<Subscription>,
@@ -128,48 +148,106 @@ pub struct RequestPanel {
 
 impl EventEmitter<Reload> for RequestPanel {}
 
-struct AuthField {
-    mode: &'static str,
-    key: &'static str,
-    label: &'static str,
-    state: Entity<InputState>,
-}
-
-const AUTH_FIELDS: [(&str, &str, &str); 5] = [
-    ("basic", "username", "Username"),
-    ("basic", "password", "Password"),
-    ("bearer", "token", "Token"),
-    ("apikey", "key", "Key"),
-    ("apikey", "value", "Value"),
-];
-
 fn language_for(mode: &str) -> &'static str {
     match mode {
         "json" => "json",
+        "xml" => "html",
         _ => "text",
     }
 }
 
-/// The body modes edited as free text.
+/// The body modes edited as one free text.
 fn is_text_mode(mode: &str) -> bool {
-    matches!(mode, "json" | "text" | "xml")
+    matches!(mode, "json" | "text" | "xml" | "sparql")
 }
 
-fn dictionary(doc: &Document, block: &str) -> Vec<KeyValue> {
-    doc.entries(block).iter().map(KeyValue::from).collect()
+/// An input whose changes are written into the document.
+fn input(
+    value: String,
+    placeholder: &'static str,
+    window: &mut Window,
+    cx: &mut Context<RequestPanel>,
+    subscriptions: &mut Vec<Subscription>,
+    apply: impl Fn(&mut Document, &str) + 'static,
+) -> Entity<InputState> {
+    let state = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(placeholder)
+            .default_value(value)
+    });
+    subscriptions.push(
+        cx.subscribe(&state, move |this, state, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = state.read(cx).value();
+                apply(&mut this.doc, &value);
+                cx.notify();
+            }
+        }),
+    );
+    state
+}
+
+/// A code editor whose changes are written into the document.
+fn editor(
+    value: String,
+    language: &'static str,
+    window: &mut Window,
+    cx: &mut Context<RequestPanel>,
+    subscriptions: &mut Vec<Subscription>,
+    apply: impl Fn(&mut Document, &str) + 'static,
+) -> Entity<EditorState> {
+    let state = cx.new(|cx| {
+        EditorState::new(window, cx)
+            .language(language)
+            .default_value(value)
+    });
+    subscriptions.push(
+        cx.subscribe(&state, move |this, state, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = state.read(cx).value();
+                apply(&mut this.doc, &value);
+                cx.notify();
+            }
+        }),
+    );
+    state
+}
+
+/// A name/value table bound to a dictionary block.
+fn table(
+    id: &'static str,
+    block: &'static str,
+    fixed: bool,
+    rows: Vec<KeyValue>,
+    window: &mut Window,
+    cx: &mut Context<RequestPanel>,
+    subscriptions: &mut Vec<Subscription>,
+) -> Entity<RowsEditor> {
+    let editor = cx.new(|cx| RowsEditor::new(id, fixed, &rows, window, cx));
+    subscriptions.push(
+        cx.subscribe(&editor, move |this, editor, _: &RowsChanged, cx| {
+            let rows = editor.read(cx).values(cx);
+            draft::set_rows(&mut this.doc, block, &rows);
+            cx.notify();
+        }),
+    );
+    editor
 }
 
 impl RequestPanel {
     pub fn new(
         session: Entity<Session>,
+        kind: FileKind,
         path: PathBuf,
-        collection: Option<PathBuf>,
         source: String,
         doc: Document,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut subscriptions = Vec::new();
+        let mut subs = Vec::new();
+        let subs = &mut subs;
+        let collection = session.read(cx).root.clone();
+        let text = |block: &str| doc.text_block(block).unwrap_or_default().to_string();
 
         let url_value = doc.url().unwrap_or_default().to_string();
         let url = cx.new(|cx| {
@@ -177,37 +255,32 @@ impl RequestPanel {
                 .placeholder("https://")
                 .default_value(url_value)
         });
-        subscriptions.push(cx.subscribe_in(
-            &url,
-            window,
-            |this, url, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
-                    let value = url.read(cx).value();
-                    draft::set_url(&mut this.doc, &value);
-                    let query = this.doc.query_params();
-                    let path = this.doc.path_params();
-                    this.query.update(cx, |e, cx| e.set(&query, window, cx));
-                    this.path_params
-                        .update(cx, |e, cx| e.set(&path, window, cx));
-                    cx.notify();
-                }
-                // Ctrl+Enter arrives as the `SendRequest` action instead.
-                InputEvent::PressEnter {
-                    secondary: false, ..
-                } => this.send(window, cx),
-                _ => {}
-            },
-        ));
+        subs.push(
+            cx.subscribe_in(
+                &url,
+                window,
+                |this, url, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        let value = url.read(cx).value();
+                        draft::set_url(&mut this.doc, &value);
+                        let query = this.doc.query_params();
+                        let path = this.doc.path_params();
+                        this.query.update(cx, |e, cx| e.set(&query, window, cx));
+                        this.path_params
+                            .update(cx, |e, cx| e.set(&path, window, cx));
+                        cx.notify();
+                    }
+                    // Ctrl+Enter arrives as the `SendRequest` action instead.
+                    InputEvent::PressEnter {
+                        secondary: false, ..
+                    } => this.send(window, cx),
+                    _ => {}
+                },
+            ),
+        );
 
-        let mut table = |id, fixed, rows: Vec<KeyValue>, window: &mut Window| {
-            cx.new(|cx| RowsEditor::new(id, fixed, &rows, window, cx))
-        };
-        let query = table("query", false, doc.query_params(), window);
-        let path_params = table("path", true, doc.path_params(), window);
-        let headers = table("headers", false, doc.headers(), window);
-        let vars = table("vars", false, dictionary(&doc, "vars:pre-request"), window);
-
-        subscriptions.push(cx.subscribe_in(
+        let query = cx.new(|cx| RowsEditor::new("query", false, &doc.query_params(), window, cx));
+        subs.push(cx.subscribe_in(
             &query,
             window,
             |this, editor, _: &RowsChanged, window, cx| {
@@ -219,19 +292,45 @@ impl RequestPanel {
                 cx.notify();
             },
         ));
-        for (editor, block) in [
-            (&path_params, "params:path"),
-            (&headers, "headers"),
-            (&vars, "vars:pre-request"),
-        ] {
-            subscriptions.push(
-                cx.subscribe(editor, move |this, editor, _: &RowsChanged, cx| {
-                    let rows = editor.read(cx).values(cx);
-                    draft::set_rows(&mut this.doc, block, &rows);
-                    cx.notify();
-                }),
-            );
-        }
+        let rows = |block: &str| doc.key_values(block);
+        let path_params = table(
+            "path",
+            "params:path",
+            true,
+            doc.path_params(),
+            window,
+            cx,
+            subs,
+        );
+        let headers = table("headers", "headers", false, doc.headers(), window, cx, subs);
+        let vars = table(
+            "vars",
+            "vars:pre-request",
+            false,
+            rows("vars:pre-request"),
+            window,
+            cx,
+            subs,
+        );
+        let response_vars = table(
+            "response-vars",
+            "vars:post-response",
+            false,
+            rows("vars:post-response"),
+            window,
+            cx,
+            subs,
+        );
+        let assertions = table("assert", "assert", false, rows("assert"), window, cx, subs);
+        let form = table(
+            "form",
+            "body:form-urlencoded",
+            false,
+            rows("body:form-urlencoded"),
+            window,
+            cx,
+            subs,
+        );
 
         let mode = doc.body_mode().to_string();
         let body_value = doc.body(&mode).unwrap_or_default().to_string();
@@ -240,7 +339,7 @@ impl RequestPanel {
                 .language(language_for(&mode))
                 .default_value(body_value)
         });
-        subscriptions.push(cx.subscribe(&body, |this, body, event: &InputEvent, cx| {
+        subs.push(cx.subscribe(&body, |this, body, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let mode = this.doc.body_mode().to_string();
                 if is_text_mode(&mode) {
@@ -251,10 +350,9 @@ impl RequestPanel {
             }
         }));
 
-        let multipart = cx.new(|cx| {
-            MultipartEditor::new(collection.clone(), draft::multipart_rows(&doc), window, cx)
-        });
-        subscriptions.push(
+        let multipart =
+            cx.new(|cx| MultipartEditor::new(collection, draft::multipart_rows(&doc), window, cx));
+        subs.push(
             cx.subscribe(&multipart, |this, editor, _: &RowsChanged, cx| {
                 let rows = editor.read(cx).values(cx);
                 draft::set_multipart(&mut this.doc, &rows);
@@ -262,47 +360,134 @@ impl RequestPanel {
             }),
         );
 
-        let auth = AUTH_FIELDS
+        let graphql = editor(
+            text("body:graphql"),
+            "graphql",
+            window,
+            cx,
+            subs,
+            |doc, t| draft::set_text(doc, "body:graphql", t),
+        );
+        let graphql_vars = editor(
+            text("body:graphql:vars"),
+            "json",
+            window,
+            cx,
+            subs,
+            |doc, t| draft::set_text(doc, "body:graphql:vars", t),
+        );
+        let pre_script = editor(
+            text("script:pre-request"),
+            "javascript",
+            window,
+            cx,
+            subs,
+            |doc, t| draft::set_text(doc, "script:pre-request", t),
+        );
+        let post_script = editor(
+            text("script:post-response"),
+            "javascript",
+            window,
+            cx,
+            subs,
+            |doc, t| draft::set_text(doc, "script:post-response", t),
+        );
+        let tests = editor(text("tests"), "javascript", window, cx, subs, |doc, t| {
+            draft::set_text(doc, "tests", t)
+        });
+        let docs = editor(text("docs"), "text", window, cx, subs, |doc, t| {
+            draft::set_text(doc, "docs", t)
+        });
+
+        let (file, content_type) = doc.body_file().unwrap_or_default();
+        let file_path = input(file, "File path", window, cx, subs, |doc, path| {
+            let kind = doc.body_file().and_then(|(_, t)| t).unwrap_or_default();
+            draft::set_body_file(doc, path, &kind);
+        });
+        let file_type = input(
+            content_type.unwrap_or_default(),
+            "application/octet-stream",
+            window,
+            cx,
+            subs,
+            |doc, kind| {
+                let path = doc.body_file().map(|(p, _)| p).unwrap_or_default();
+                draft::set_body_file(doc, &path, kind.trim());
+            },
+        );
+
+        let setting = |key: &str| doc.get("settings", key).unwrap_or_default().to_string();
+        let number = |key: &'static str| {
+            move |doc: &mut Document, value: &str| {
+                let value = value.trim();
+                if value.is_empty() {
+                    draft::remove_field(doc, "settings", key);
+                } else if value.parse::<u64>().is_ok() {
+                    draft::set_field(doc, "settings", key, value);
+                }
+            }
+        };
+        let max_redirects = input(
+            setting("maxRedirects"),
+            "5",
+            window,
+            cx,
+            subs,
+            number("maxRedirects"),
+        );
+        let timeout = input(
+            setting("timeout"),
+            "No limit",
+            window,
+            cx,
+            subs,
+            number("timeout"),
+        );
+
+        let auth = auth::FIELDS
             .iter()
-            .map(|&(mode, key, label)| {
-                let block = format!("auth:{mode}");
-                let value = doc.get(&block, key).unwrap_or_default().to_string();
+            .map(|field| {
+                let secret = matches!(field.kind, Kind::Secret);
+                if !matches!(field.kind, Kind::Text | Kind::Secret) {
+                    return None;
+                }
+                let block = format!("auth:{}", field.mode);
+                let value = doc
+                    .get(&block, field.key)
+                    .unwrap_or(field.default)
+                    .to_string();
                 let state = cx.new(|cx| {
                     InputState::new(window, cx)
-                        .placeholder(label)
-                        .masked(key == "password" || mode == "bearer")
+                        .placeholder(field.label)
+                        .masked(secret)
                         .default_value(value)
                 });
-                subscriptions.push(cx.subscribe(
-                    &state,
-                    move |this, state, event: &InputEvent, cx| {
+                let key = field.key;
+                subs.push(
+                    cx.subscribe(&state, move |this, state, event: &InputEvent, cx| {
                         if matches!(event, InputEvent::Change) {
                             let value = state.read(cx).value();
                             draft::set_field(&mut this.doc, &block, key, &value);
                             cx.notify();
                         }
-                    },
-                ));
-                AuthField {
-                    mode,
-                    key,
-                    label,
-                    state,
-                }
+                    }),
+                );
+                Some(state)
             })
             .collect();
 
         let response_body = cx.new(|cx| EditorState::new(window, cx).language("text"));
-        let request_tab = if mode == "none" {
-            RequestTab::Params
-        } else {
-            RequestTab::Body
+        let request_tab = match kind {
+            FileKind::Request if mode == "none" => RequestTab::Params,
+            FileKind::Request => RequestTab::Body,
+            _ => RequestTab::Headers,
         };
+        let subscriptions = std::mem::take(subs);
 
         RequestPanel {
             session,
+            kind,
             path,
-            collection,
             original: doc.clone(),
             doc,
             source,
@@ -312,19 +497,31 @@ impl RequestPanel {
             path_params,
             headers,
             vars,
-            body,
+            response_vars,
+            assertions,
+            form,
             multipart,
+            body,
+            graphql,
+            graphql_vars,
+            pre_script,
+            post_script,
+            tests,
+            docs,
+            file_path,
+            file_type,
+            max_redirects,
+            timeout,
             auth,
             request_tab,
             response_tab: ResponseTab::Response,
             exchange: Exchange::Idle,
-            sent: None,
             response_body,
             _subscriptions: subscriptions,
         }
     }
 
-    /// Whether the request differs from the file.
+    /// Whether the file differs from what is on screen.
     pub fn is_edited(&self) -> bool {
         self.doc != self.original
     }
@@ -337,18 +534,37 @@ impl RequestPanel {
         &self.path
     }
 
-    /// `meta.name`, otherwise the path of the file.
+    pub fn kind(&self) -> FileKind {
+        self.kind
+    }
+
+    /// The label of the tab.
     pub fn name(&self) -> String {
-        self.doc
-            .name()
-            .map(str::to_string)
-            .unwrap_or_else(|| self.path.display().to_string())
+        let folder = |path: &Path| {
+            path.parent()
+                .and_then(Path::file_name)
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        match (self.kind, self.doc.name()) {
+            (FileKind::Collection, _) => "Collection settings".to_string(),
+            (FileKind::Folder, name) => {
+                let name = name.map_or_else(|| folder(&self.path), str::to_string);
+                format!("{name} (folder)")
+            }
+            (FileKind::Request, Some(name)) => name.to_string(),
+            (FileKind::Request, None) => self
+                .path
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        }
     }
 
     /// Writes the edits to the file. `overwrite` also replaces a file that
     /// changed on disk meanwhile.
     pub fn save(&mut self, overwrite: bool, cx: &mut Context<Self>) {
-        // An untouched request is never written, whatever is on disk now.
+        // An untouched file is never written, whatever is on disk now.
         if !self.is_edited() {
             self.save_error = None;
             cx.notify();
@@ -366,7 +582,7 @@ impl RequestPanel {
     }
 
     /// The name, the edit marker and whatever saving has to say.
-    fn title_bar(&self, name: String, cx: &mut Context<Self>) -> impl IntoElement {
+    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let dark = cx.theme().is_dark();
         let conflict = self.save_error.as_ref().is_some_and(|e| e.can_overwrite());
@@ -375,7 +591,7 @@ impl RequestPanel {
             .pt_2()
             .gap_2()
             .items_center()
-            .child(name)
+            .child(self.name())
             .when(self.is_edited(), |this| {
                 this.child(div().text_color(muted).child("• not saved"))
                     .child(
@@ -410,78 +626,46 @@ impl RequestPanel {
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.exchange, Exchange::Sending(_)) {
+        if self.kind != FileKind::Request || matches!(self.exchange, Exchange::Sending(_)) {
             return;
         }
-        let session = self.session.read(cx);
-        let vars = variables(&self.doc, session.environment.as_ref());
-        let client = session.client.clone();
-
-        self.sent = None;
-        let started = prepare_in(&self.doc, &vars, self.collection.as_deref())
-            .map_err(|e| e.to_string())
-            .and_then(|prepared| {
-                let client = client.ok_or("the HTTP client could not be created")?;
-                // A variable left in the address cannot be sent anywhere; say
-                // so instead of showing the URL parser's complaint.
-                let address = self.doc.url().unwrap_or_default();
-                if let Some(name) = prepared
-                    .unresolved
-                    .iter()
-                    .find(|name| address.contains(&format!("{{{{{name}}}}}")))
-                {
-                    return Err(format!(
-                        "The URL uses {{{{{name}}}}}, which has no value. \
-                         Choose an environment that defines it."
-                    ));
-                }
-                let mut notices = prepared.warnings;
-                if !prepared.unresolved.is_empty() {
-                    let names: Vec<_> = prepared.unresolved.into_iter().collect();
-                    notices.push(format!("unresolved variables: {}", names.join(", ")));
-                }
-                self.sent = Some(Sent {
-                    summary: describe(&prepared.request),
-                    notices,
-                });
-                runner::send(client, prepared.request)
-            });
-
-        self.exchange = match started {
-            Err(error) => Exchange::Failed(error),
-            Ok(in_flight) => Exchange::Sending(cx.spawn_in(window, async move |this, cx| {
-                let result = in_flight.await;
-                // Fails only if the window is gone.
-                let _ = this.update_in(cx, |this, window, cx| this.finish(result, window, cx));
-            })),
-        };
+        let context = self.session.read(cx).context();
+        let (path, doc) = (self.path.clone(), self.doc.clone());
+        let started = context
+            .and_then(|context| runner::spawn(async move { context.execute(&path, &doc).await }));
+        match started {
+            Err(error) => {
+                let outcome = Outcome {
+                    error: Some(error),
+                    ..Outcome::default()
+                };
+                self.finish(outcome, window, cx);
+            }
+            Ok(in_flight) => {
+                self.exchange = Exchange::Sending(cx.spawn_in(window, async move |this, cx| {
+                    let outcome = in_flight.await.unwrap_or_else(|error| Outcome {
+                        error: Some(error),
+                        ..Outcome::default()
+                    });
+                    // Fails only if the window is gone.
+                    let _ = this.update_in(cx, |this, window, cx| this.finish(outcome, window, cx));
+                }));
+            }
+        }
         cx.notify();
     }
 
-    fn finish(
-        &mut self,
-        result: Result<brusso_http::Response, String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.exchange = match result {
-            Err(error) => Exchange::Failed(error),
-            Ok(received) => {
-                let body = response::display_body(received.header("content-type"), &received.body);
-                self.response_body.update(cx, |editor, cx| {
-                    editor.set_highlighter(body.language, cx);
-                    editor.set_value(body.text, window, cx);
-                });
-                Exchange::Done(Box::new(Received {
-                    status: received.status,
-                    status_text: received.status_text.clone(),
-                    elapsed_ms: received.elapsed_ms(),
-                    size: received.size(),
-                    headers: received.headers,
-                    note: body.note,
-                }))
-            }
-        };
+    fn finish(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        let mut note = None;
+        if let Some(received) = &outcome.response {
+            let body = response::display_body(received.header("content-type"), &received.body);
+            self.response_body.update(cx, |editor, cx| {
+                editor.set_highlighter(body.language, cx);
+                editor.set_value(body.text, window, cx);
+            });
+            note = body.note;
+        }
+        self.exchange = Exchange::Done(Box::new(Done { outcome, note }));
         cx.notify();
     }
 
@@ -494,6 +678,43 @@ impl RequestPanel {
             editor.set_value(text, window, cx);
         });
         cx.notify();
+    }
+
+    fn pick_body_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        let root = self.session.read(cx).root.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(file) = paths.into_iter().next() else {
+                return;
+            };
+            // Stored relative to the collection, as Bruno does.
+            let stored = root
+                .as_ref()
+                .and_then(|r| file.strip_prefix(r).ok())
+                .unwrap_or(&file)
+                .display()
+                .to_string();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.file_path
+                    .update(cx, |input, cx| input.set_value(stored.clone(), window, cx));
+                let kind = this
+                    .doc
+                    .body_file()
+                    .and_then(|(_, t)| t)
+                    .unwrap_or_default();
+                draft::set_body_file(&mut this.doc, &stored, &kind);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn url_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -536,7 +757,13 @@ impl RequestPanel {
                     .outline()
                     .label("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.exchange = Exchange::Failed("request cancelled".to_string());
+                        this.exchange = Exchange::Done(Box::new(Done {
+                            outcome: Outcome {
+                                error: Some("request cancelled".to_string()),
+                                ..Outcome::default()
+                            },
+                            note: None,
+                        }));
                         cx.notify();
                     }))
             } else {
@@ -548,96 +775,257 @@ impl RequestPanel {
             })
     }
 
-    /// A button that shows the current mode and offers `modes`.
-    fn mode_menu(
+    /// A button that shows the current value and offers `values`.
+    fn menu(
         &self,
-        id: &'static str,
+        id: impl Into<gpui::ElementId>,
         label: &str,
         current: String,
-        modes: &'static [&'static str],
-        apply: fn(&mut Self, &str, &mut Window, &mut Context<Self>),
+        values: &'static [&'static str],
+        apply: impl Fn(&mut Self, &'static str, &mut Window, &mut Context<Self>) + Clone + 'static,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let this = cx.entity();
         h_flex().pb_2().child(
             Button::new(id)
-                .ghost()
+                .outline()
                 .small()
                 .dropdown_caret(true)
                 .label(format!("{label}: {current}"))
                 .dropdown_menu(move |mut menu, _, _| {
-                    for &mode in modes {
+                    for &value in values {
                         let this = this.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new(mode).checked(current == mode).on_click(
-                                move |_, window, cx| {
-                                    this.update(cx, |this, cx| apply(this, mode, window, cx))
-                                },
-                            ));
+                        let apply = apply.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(value)
+                                .checked(current == value)
+                                .on_click(move |_, window, cx| {
+                                    this.update(cx, |this, cx| apply(this, value, window, cx))
+                                }),
+                        );
                     }
                     menu
                 }),
         )
     }
 
-    /// Blocks Brusso shows but does not run yet.
-    fn read_only_blocks(&self, names: &[&str], cx: &Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let mono = cx.theme().mono_font_family.clone();
-        let blocks: Vec<(SharedString, String)> = self
-            .doc
-            .nodes
-            .iter()
-            .filter_map(|node| match &node.item {
-                Item::Block(block) if names.contains(&block.name.as_str()) => {
-                    let text = match &block.content {
-                        Content::Text(text) => text.clone(),
-                        Content::Dict(entries) => entries
-                            .iter()
-                            .map(|e| {
-                                let off = if e.enabled { "" } else { "~" };
-                                format!("{off}{}: {}", e.key, e.text())
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                        Content::List(_) => String::new(),
-                    };
-                    Some((block.name.clone().into(), text))
-                }
-                _ => None,
-            })
-            .collect();
+    /// A checkbox stored as `key: true|false` in `block`.
+    fn flag(
+        &self,
+        id: usize,
+        block: String,
+        key: &'static str,
+        label: &'static str,
+        default: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let checked = self.doc.get(&block, key).map_or(default, |v| v == "true");
+        div().pb_2().child(
+            Checkbox::new(("flag", id))
+                .label(label)
+                .checked(checked)
+                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                    let value = if *checked { "true" } else { "false" };
+                    draft::set_field(&mut this.doc, &block, key, value);
+                    cx.notify();
+                })),
+        )
+    }
 
-        v_flex()
-            .gap_2()
-            .child(
-                div()
-                    .text_color(muted)
-                    .child("Read-only: Brusso does not run scripts, assertions or tests yet."),
-            )
-            .when(blocks.is_empty(), |this| {
-                this.child(div().text_color(muted).child("Nothing in this request."))
-            })
-            .children(blocks.into_iter().map(|(name, text)| {
-                v_flex()
-                    .gap_1()
-                    .child(div().text_color(muted).child(name))
-                    .child(
-                        v_flex()
-                            .font_family(mono.clone())
-                            .children(text.lines().map(|line| {
-                                div()
-                                    .min_h(px(18.))
-                                    .child(SharedString::from(line.to_string()))
-                            })),
+    fn auth_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let request = self.kind == FileKind::Request;
+        let mode = if request {
+            self.doc.auth_mode().to_string()
+        } else {
+            let default = if self.kind == FileKind::Folder {
+                "inherit"
+            } else {
+                "none"
+            };
+            self.doc.get("auth", "mode").unwrap_or(default).to_string()
+        };
+        // A collection has nothing to inherit from.
+        const COLLECTION_MODES: [&str; 11] = [
+            "none",
+            "basic",
+            "bearer",
+            "apikey",
+            "oauth2",
+            "digest",
+            "oauth1",
+            "awsv4",
+            "ntlm",
+            "wsse",
+            "akamai-edgegrid",
+        ];
+        let modes: &'static [&'static str] = if self.kind == FileKind::Collection {
+            &COLLECTION_MODES
+        } else {
+            &draft::AUTH_MODES
+        };
+        let mode_menu = self.menu(
+            "auth-mode",
+            "Auth",
+            mode.clone(),
+            modes,
+            move |this, mode, _, cx| {
+                if request {
+                    draft::set_auth_mode(&mut this.doc, mode);
+                } else {
+                    draft::set_field(&mut this.doc, "auth", "mode", mode);
+                }
+                cx.notify();
+            },
+            cx,
+        );
+        let grant = self
+            .doc
+            .get("auth:oauth2", "grant_type")
+            .unwrap_or_default()
+            .to_string();
+        let block = format!("auth:{mode}");
+        let mut fields = Vec::new();
+        for (index, field) in auth::FIELDS.iter().enumerate() {
+            if field.mode != mode || (mode == "oauth2" && !auth::oauth2_uses(&grant, field.key)) {
+                continue;
+            }
+            fields.push(match field.kind {
+                Kind::Text | Kind::Secret => {
+                    let Some(state) = &self.auth[index] else {
+                        continue;
+                    };
+                    v_flex()
+                        .gap_1()
+                        .pb_2()
+                        .child(div().text_color(muted).child(field.label))
+                        .child(
+                            Input::new(state)
+                                .small()
+                                .when(matches!(field.kind, Kind::Secret), |i| i.mask_toggle()),
+                        )
+                        .into_any_element()
+                }
+                Kind::Choice(values) => {
+                    let current = self
+                        .doc
+                        .get(&block, field.key)
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or(field.default)
+                        .to_string();
+                    let (block, key) = (block.clone(), field.key);
+                    self.menu(
+                        ("auth-choice", index),
+                        field.label,
+                        current,
+                        values,
+                        move |this, value, _, cx| {
+                            draft::set_field(&mut this.doc, &block, key, value);
+                            cx.notify();
+                        },
+                        cx,
                     )
-            }))
+                    .into_any_element()
+                }
+                Kind::Flag(default) => self
+                    .flag(index, block.clone(), field.key, field.label, default, cx)
+                    .into_any_element(),
+            });
+        }
+        let hint = match mode.as_str() {
+            "none" => Some("No authentication"),
+            "inherit" => Some("Uses the authentication of the folder or collection."),
+            _ => None,
+        };
+        v_flex()
+            .child(mode_menu)
+            .children(hint.map(|hint| div().text_color(muted).child(hint)))
+            .children(fields)
+            .into_any_element()
+    }
+
+    fn body_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let mode = self.doc.body_mode().to_string();
+        let menu = self.menu(
+            "body-mode",
+            "Body",
+            mode.clone(),
+            &draft::BODY_MODES,
+            |this, mode, window, cx| this.set_body_mode(mode, window, cx),
+            cx,
+        );
+        let scroll = |id: &'static str, child: AnyElement| {
+            div()
+                .id(id)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(child)
+                .into_any_element()
+        };
+        let code = |state: &Entity<EditorState>| {
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(Editor::new(state).h_full())
+                .into_any_element()
+        };
+        let content = match mode.as_str() {
+            "none" => div().text_color(muted).child("No body").into_any_element(),
+            "multipartForm" => scroll(
+                "multipart-scroll",
+                self.multipart.clone().into_any_element(),
+            ),
+            "formUrlEncoded" => scroll("form-scroll", self.form.clone().into_any_element()),
+            "graphql" => v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap_1()
+                .child(div().text_color(muted).child("Query"))
+                .child(code(&self.graphql))
+                .child(div().text_color(muted).child("Variables"))
+                .child(code(&self.graphql_vars))
+                .into_any_element(),
+            "file" => v_flex()
+                .gap_1()
+                .child(div().text_color(muted).child("File"))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().child(Input::new(&self.file_path).small()))
+                        .child(
+                            Button::new("browse-body")
+                                .outline()
+                                .small()
+                                .label("Browse…")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.pick_body_file(window, cx)
+                                })),
+                        ),
+                )
+                .child(div().text_color(muted).child("Content type"))
+                .child(Input::new(&self.file_type).small())
+                .into_any_element(),
+            mode if is_text_mode(mode) => code(&self.body),
+            other => div()
+                .text_color(muted)
+                .child(format!("Body mode `{other}` is not supported."))
+                .into_any_element(),
+        };
+        v_flex()
+            .size_full()
+            .child(menu)
+            .child(content)
             .into_any_element()
     }
 
     fn request_content(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let section = |title: &'static str| div().pt_2().pb_1().child(title);
+        let section = |title: &'static str| div().pt_2().pb_1().text_color(muted).child(title);
+        let code = |state: &Entity<EditorState>| {
+            div().flex_1().min_h_0().child(Editor::new(state).h_full())
+        };
         match self.request_tab {
             RequestTab::Params => v_flex()
                 .child(section("Query"))
@@ -648,126 +1036,80 @@ impl RequestPanel {
                 .into_any_element(),
             RequestTab::Headers => self.headers.clone().into_any_element(),
             RequestTab::Vars => v_flex()
-                .child(section("Pre-request variables"))
+                .child(section("Pre-request"))
                 .child(self.vars.clone())
-                .child(
-                    div()
-                        .pt_3()
-                        .child(self.read_only_blocks(&["vars:post-response"], cx)),
-                )
+                .child(section("Post-response (name, JavaScript expression)"))
+                .child(self.response_vars.clone())
                 .into_any_element(),
-            RequestTab::Body => {
-                let mode = self.doc.body_mode().to_string();
-                let supported = draft::BODY_MODES.contains(&mode.as_str());
-                v_flex()
-                    .size_full()
-                    .child(self.mode_menu(
-                        "body-mode",
-                        "Body",
-                        mode.clone(),
-                        &draft::BODY_MODES,
-                        |this, mode, window, cx| this.set_body_mode(mode, window, cx),
-                        cx,
-                    ))
-                    .child(if mode == "none" {
-                        div().text_color(muted).child("No body").into_any_element()
-                    } else if mode == draft::MULTIPART {
-                        div()
-                            .id("multipart-scroll")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .child(self.multipart.clone())
-                            .into_any_element()
-                    } else if !supported {
-                        div()
-                            .text_color(muted)
-                            .child(format!("Body mode `{mode}` is not supported yet."))
-                            .into_any_element()
-                    } else {
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .child(Editor::new(&self.body).h_full())
-                            .into_any_element()
-                    })
-                    .into_any_element()
-            }
-            RequestTab::Auth => {
-                let mode = self.doc.auth_mode().to_string();
-                let fields = self
-                    .auth
-                    .iter()
-                    .filter(|field| field.mode == mode)
-                    .map(|field| {
-                        let secret = field.key == "password" || field.mode == "bearer";
-                        v_flex().gap_1().pb_2().child(field.label).child(
-                            Input::new(&field.state)
-                                .small()
-                                .when(secret, |input| input.mask_toggle()),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                let hint = match mode.as_str() {
-                    "none" => Some("No authentication".to_string()),
-                    "inherit" => Some(
-                        "Folder and collection auth are not loaded yet; the request is sent \
-                         without it."
-                            .to_string(),
-                    ),
-                    "basic" | "bearer" | "apikey" => None,
-                    other => Some(format!("Auth mode `{other}` is not supported yet.")),
-                };
-                let placement = (mode == "apikey").then(|| {
-                    let current = self
-                        .doc
-                        .get("auth:apikey", "placement")
-                        .unwrap_or("header")
-                        .to_string();
-                    self.mode_menu(
-                        "placement",
-                        "Add to",
-                        current,
-                        &["header", "queryparams"],
-                        |this, placement, _, cx| {
-                            draft::set_field(&mut this.doc, "auth:apikey", "placement", placement);
-                            cx.notify();
-                        },
-                        cx,
-                    )
-                });
-                v_flex()
-                    .child(self.mode_menu(
-                        "auth-mode",
-                        "Auth",
-                        mode.clone(),
-                        &draft::AUTH_MODES,
-                        |this, mode, _, cx| {
-                            draft::set_auth_mode(&mut this.doc, mode);
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .children(hint.map(|hint| div().text_color(muted).child(hint)))
-                    .children(fields)
-                    .children(placement)
-                    .into_any_element()
-            }
-            RequestTab::Script => {
-                self.read_only_blocks(&["script:pre-request", "script:post-response"], cx)
-            }
-            RequestTab::Assert => self.read_only_blocks(&["assert"], cx),
-            RequestTab::Tests => self.read_only_blocks(&["tests"], cx),
+            RequestTab::Body => self.body_tab(cx),
+            RequestTab::Auth => self.auth_tab(cx),
+            RequestTab::Script => v_flex()
+                .size_full()
+                .child(section("Pre-request"))
+                .child(code(&self.pre_script))
+                .child(section("Post-response"))
+                .child(code(&self.post_script))
+                .into_any_element(),
+            RequestTab::Assert => v_flex()
+                .child(section("Expression and operator, e.g. res.status / eq 200"))
+                .child(self.assertions.clone())
+                .into_any_element(),
+            RequestTab::Tests => v_flex()
+                .size_full()
+                .child(code(&self.tests))
+                .into_any_element(),
+            RequestTab::Docs => v_flex()
+                .size_full()
+                .child(code(&self.docs))
+                .into_any_element(),
+            RequestTab::Settings => v_flex()
+                .child(self.flag(
+                    1000,
+                    "settings".into(),
+                    "encodeUrl",
+                    "Encode the URL",
+                    false,
+                    cx,
+                ))
+                .child(self.flag(
+                    1001,
+                    "settings".into(),
+                    "followRedirects",
+                    "Follow redirects",
+                    true,
+                    cx,
+                ))
+                .child(self.flag(
+                    1002,
+                    "settings".into(),
+                    "forwardAuthorizationHeader",
+                    "Keep credentials when redirected to another host",
+                    false,
+                    cx,
+                ))
+                .child(section("Maximum redirects"))
+                .child(Input::new(&self.max_redirects).small())
+                .child(section("Timeout in milliseconds"))
+                .child(Input::new(&self.timeout).small())
+                .into_any_element(),
         }
     }
 
     fn request_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = REQUEST_TABS
+        let tabs = if self.kind == FileKind::Request {
+            REQUEST_TABS
+        } else {
+            SETTINGS_TABS
+        };
+        let selected = tabs
             .iter()
             .position(|(tab, _)| *tab == self.request_tab)
             .unwrap_or(0);
-        // The editor scrolls itself; everything else scrolls here.
-        let editor = self.request_tab == RequestTab::Body;
+        // Editors scroll themselves; everything else scrolls here.
+        let fills = matches!(
+            self.request_tab,
+            RequestTab::Body | RequestTab::Script | RequestTab::Tests | RequestTab::Docs
+        );
         v_flex()
             .size_full()
             .child(
@@ -776,17 +1118,13 @@ impl RequestPanel {
                     .underline()
                     .small()
                     .selected_index(selected)
-                    .on_click(cx.listener(|this, index: &usize, _, cx| {
-                        if let Some(&(tab, _)) = REQUEST_TABS.get(*index) {
+                    .on_click(cx.listener(move |this, index: &usize, _, cx| {
+                        if let Some(&(tab, _)) = tabs.get(*index) {
                             this.request_tab = tab;
                             cx.notify();
                         }
                     }))
-                    .children(
-                        REQUEST_TABS
-                            .iter()
-                            .map(|(_, label)| Tab::new().label(*label)),
-                    ),
+                    .children(tabs.iter().map(|(_, label)| Tab::new().label(*label))),
             )
             .child(
                 div()
@@ -794,7 +1132,7 @@ impl RequestPanel {
                     .flex_1()
                     .min_h_0()
                     .p_3()
-                    .when(!editor, |this| this.overflow_y_scroll())
+                    .when(!fills, |this| this.overflow_y_scroll())
                     .child(self.request_content(cx)),
             )
     }
@@ -802,6 +1140,7 @@ impl RequestPanel {
     fn response_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let dark = cx.theme().is_dark();
+        let red = theme::status_color(500, dark);
         let pane = v_flex().size_full();
         let message = |text: String, color| {
             div()
@@ -809,109 +1148,201 @@ impl RequestPanel {
                 .text_color(color)
                 .child(SharedString::from(text))
         };
-        let received = match &self.exchange {
+        let done = match &self.exchange {
             Exchange::Idle => {
                 return pane.child(message("Press Send to see the response.".into(), muted))
             }
             Exchange::Sending(_) => return pane.child(message("Sending…".into(), muted)),
-            Exchange::Failed(error) => {
-                let notices = self.sent.iter().flat_map(|s| s.notices.clone());
-                return pane
-                    .child(message(error.clone(), theme::status_color(500, dark)))
-                    .children(notices.map(|n| message(n, muted)));
-            }
-            Exchange::Done(received) => received,
+            Exchange::Done(done) => done,
         };
+        let outcome = &done.outcome;
 
+        let results = outcome.results().count();
+        let passed = outcome.results().filter(|r| r.passed()).count();
         let selected = RESPONSE_TABS
             .iter()
-            .position(|(tab, _)| *tab == self.response_tab)
+            .position(|tab| *tab == self.response_tab)
             .unwrap_or(0);
-        let status = h_flex()
-            .gap_3()
-            .px_3()
-            .items_center()
-            .child(
-                div()
-                    .text_color(theme::status_color(received.status, dark))
-                    .child(format!("{} {}", received.status, received.status_text)),
-            )
-            .child(div().child(format!("{} ms", received.elapsed_ms)))
-            .child(div().child(response::format_size(received.size)));
-
         let tabs = TabBar::new("response-tabs")
             .px_2()
             .underline()
             .small()
             .selected_index(selected)
             .on_click(cx.listener(|this, index: &usize, _, cx| {
-                if let Some(&(tab, _)) = RESPONSE_TABS.get(*index) {
+                if let Some(&tab) = RESPONSE_TABS.get(*index) {
                     this.response_tab = tab;
                     cx.notify();
                 }
             }))
-            .children(
-                RESPONSE_TABS
-                    .iter()
-                    .map(|(_, label)| Tab::new().label(*label)),
-            );
+            .children(RESPONSE_TABS.map(|tab| {
+                Tab::new().label(match tab {
+                    ResponseTab::Response => "Response".to_string(),
+                    ResponseTab::Headers => "Headers".to_string(),
+                    ResponseTab::Timeline => "Timeline".to_string(),
+                    ResponseTab::Tests if results > 0 => format!("Tests ({passed}/{results})"),
+                    ResponseTab::Tests => "Tests".to_string(),
+                })
+            }));
 
-        let mono = cx.theme().mono_font_family.clone();
-        let content = match self.response_tab {
-            ResponseTab::Response => v_flex()
-                .size_full()
-                .children(
-                    received
-                        .note
-                        .clone()
-                        .map(|note| div().pb_1().text_color(muted).child(note)),
-                )
+        let status = outcome.response.as_ref().map(|received| {
+            h_flex()
+                .gap_3()
+                .px_3()
+                .items_center()
                 .child(
                     div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(Editor::new(&self.response_body).readonly(true).h_full()),
+                        .text_color(theme::status_color(received.status, dark))
+                        .child(format!("{} {}", received.status, received.status_text)),
                 )
-                .into_any_element(),
-            ResponseTab::Headers => v_flex()
-                .children(received.headers.iter().map(|(name, value)| {
-                    h_flex()
-                        .gap_2()
-                        .py_0p5()
-                        .items_start()
-                        .child(div().w(px(180.)).flex_shrink_0().child(name.clone()))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_color(muted)
-                                .child(value.clone()),
-                        )
-                }))
-                .into_any_element(),
-            ResponseTab::Timeline => {
-                let summary = self.sent.as_ref().map(|s| s.summary.as_str());
-                let notices = self.sent.iter().flat_map(|s| s.notices.clone());
-                v_flex()
-                    .gap_2()
-                    .children(notices.map(|n| div().text_color(muted).child(n)))
-                    .child(v_flex().font_family(mono).children(
-                        summary.unwrap_or_default().lines().map(|line| {
-                            div()
-                                .min_h(px(18.))
-                                .child(SharedString::from(line.to_string()))
-                        }),
-                    ))
-                    .into_any_element()
-            }
-            ResponseTab::Tests => div()
-                .text_color(muted)
-                .child("Tests are not run yet.")
-                .into_any_element(),
-        };
-        let editor = self.response_tab == ResponseTab::Response;
+                .child(div().child(format!("{} ms", received.elapsed_ms())))
+                .child(div().child(response::format_size(received.size())))
+        });
 
-        pane.child(h_flex().justify_between().child(tabs).child(status))
+        let mono = cx.theme().mono_font_family.clone();
+        let lines = |text: &str| {
+            v_flex()
+                .font_family(mono.clone())
+                .children(text.lines().map(|line| {
+                    div()
+                        .min_h(px(18.))
+                        .child(SharedString::from(line.to_string()))
+                }))
+        };
+        // What went wrong is shown wherever there is nothing better to show.
+        let problems = || {
+            let errors = outcome
+                .error
+                .iter()
+                .chain(&outcome.script_errors)
+                .map(|e| div().text_color(red).child(SharedString::from(e.clone())));
+            let notes = outcome
+                .warnings
+                .iter()
+                .map(|w| div().text_color(muted).child(SharedString::from(w.clone())));
+            v_flex()
+                .gap_1()
+                .children(errors.collect::<Vec<_>>())
+                .children(notes.collect::<Vec<_>>())
+                .when(outcome.skipped, |this| {
+                    this.child(
+                        div()
+                            .text_color(muted)
+                            .child("Skipped by the pre-request script."),
+                    )
+                })
+        };
+        let broken = !outcome.script_errors.is_empty();
+
+        let content: AnyElement =
+            match self.response_tab {
+                ResponseTab::Response if outcome.response.is_some() => v_flex()
+                    .size_full()
+                    .when(broken, |this| {
+                        this.child(div().pb_1().text_color(red).child(format!(
+                            "A script failed: {}",
+                            outcome.script_errors.join("; ")
+                        )))
+                    })
+                    .children(
+                        done.note
+                            .clone()
+                            .map(|note| div().pb_1().text_color(muted).child(note)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .child(Editor::new(&self.response_body).readonly(true).h_full()),
+                    )
+                    .into_any_element(),
+                ResponseTab::Response => problems().into_any_element(),
+                ResponseTab::Headers => v_flex()
+                    .children(outcome.response.iter().flat_map(|r| &r.headers).map(
+                        |(name, value)| {
+                            h_flex()
+                                .gap_2()
+                                .py_0p5()
+                                .items_start()
+                                .child(div().w(px(180.)).flex_shrink_0().child(name.clone()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_color(muted)
+                                        .child(value.clone()),
+                                )
+                        },
+                    ))
+                    .into_any_element(),
+                ResponseTab::Timeline => v_flex()
+                    .gap_2()
+                    .child(problems())
+                    .children(outcome.sent.as_ref().map(|sent| lines(&describe(sent))))
+                    .children(
+                        outcome
+                            .response
+                            .iter()
+                            .flat_map(|r| &r.redirects)
+                            .map(|to| div().text_color(muted).child(format!("Redirected to {to}"))),
+                    )
+                    .when(!outcome.logs.is_empty(), |this| {
+                        this.child(div().text_color(muted).child("Console"))
+                            .children(
+                                outcome
+                                    .logs
+                                    .iter()
+                                    .map(|log| lines(&format!("{}: {}", log.level, log.text))),
+                            )
+                    })
+                    .into_any_element(),
+                ResponseTab::Tests => {
+                    let row = |result: &brusso_run::TestResult| {
+                        let ok = result.passed();
+                        v_flex()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_color(theme::status_color(
+                                                if ok { 200 } else { 500 },
+                                                dark,
+                                            ))
+                                            .child(if ok { "✓" } else { "✕" }),
+                                    )
+                                    .child(SharedString::from(result.description.clone())),
+                            )
+                            .children(result.error.clone().map(|error| {
+                                div()
+                                    .pl_4()
+                                    .text_color(red)
+                                    .child(SharedString::from(error))
+                            }))
+                    };
+                    v_flex()
+                        .gap_1()
+                        .when(results == 0, |this| {
+                            this.child(
+                                div()
+                                    .text_color(muted)
+                                    .child("This request has no tests or assertions."),
+                            )
+                        })
+                        .when(broken, |this| this.child(problems()))
+                        .when(!outcome.tests.is_empty(), |this| {
+                            this.child(div().text_color(muted).child("Tests"))
+                                .children(outcome.tests.iter().map(row))
+                        })
+                        .when(!outcome.assertions.is_empty(), |this| {
+                            this.child(div().pt_2().text_color(muted).child("Assertions"))
+                                .children(outcome.assertions.iter().map(row))
+                        })
+                        .into_any_element()
+                }
+            };
+        let editor = self.response_tab == ResponseTab::Response && outcome.response.is_some();
+
+        pane.child(h_flex().justify_between().child(tabs).children(status))
             .child(
                 div()
                     .id("response-content")
@@ -922,34 +1353,28 @@ impl RequestPanel {
                     .child(content),
             )
     }
+
+    /// Puts the cursor where typing is most likely.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if self.kind == FileKind::Request && self.doc.url().unwrap_or_default().is_empty() {
+            self.url.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
 }
 
-/// The request as it went out. Secrets typed into auth fields are masked.
-fn describe(request: &Request) -> String {
-    let mut out = format!("> {} {}\n", request.method, request.url);
-    for (name, value) in &request.headers {
-        let value = if name.eq_ignore_ascii_case("authorization") {
-            "••••••"
-        } else {
-            value
-        };
+/// The request as it went out. Credentials are masked.
+fn describe(sent: &brusso_run::Sent) -> String {
+    let mut out = format!("> {} {}\n", sent.method, sent.url);
+    for (name, value) in &sent.headers {
+        let secret = ["authorization", "cookie", "x-wsse", "x-amz-security-token"]
+            .iter()
+            .any(|s| name.eq_ignore_ascii_case(s));
+        let value = if secret { "••••••" } else { value };
         out.push_str(&format!("> {name}: {value}\n"));
     }
-    match &request.body {
-        Some(Body::Bytes(bytes)) => {
-            out.push('\n');
-            let body = response::display_body(None, bytes);
-            out.extend(body.text.chars().take(4000));
-        }
-        Some(Body::Multipart { parts, .. }) => {
-            out.push('\n');
-            let lines = parts.iter().map(|part| match &part.data {
-                PartData::Text(text) => format!("{}: {text}\n", part.name),
-                PartData::File(path) => format!("{}: @file({})\n", part.name, path.display()),
-            });
-            out.extend(lines.collect::<String>().chars().take(4000));
-        }
-        None => {}
+    if !sent.body.is_empty() {
+        out.push('\n');
+        out.push_str(&sent.body);
     }
     out
 }
@@ -957,23 +1382,26 @@ fn describe(request: &Request) -> String {
 impl Render for RequestPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
-        let name = self.name();
+        let request = self.kind == FileKind::Request;
 
         v_flex()
             .size_full()
-            .child(self.title_bar(name, cx))
-            .child(self.url_bar(cx))
+            .child(self.title_bar(cx))
+            .when(request, |this| this.child(self.url_bar(cx)))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .border_t_1()
                     .border_color(border)
-                    .child(
+                    .child(if request {
                         h_resizable("split")
                             .child(resizable_panel().child(self.request_pane(cx)))
-                            .child(resizable_panel().child(self.response_pane(cx))),
-                    ),
+                            .child(resizable_panel().child(self.response_pane(cx)))
+                            .into_any_element()
+                    } else {
+                        self.request_pane(cx).into_any_element()
+                    }),
             )
     }
 }

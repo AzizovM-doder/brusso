@@ -4,12 +4,15 @@
 //! [`Client::send`] runs it and measures the response. Futures need a Tokio
 //! runtime.
 
+pub mod auth;
 mod client;
 mod interpolate;
 mod multipart;
 mod prepare;
+mod util;
 
-pub use client::{Body, Client, ClientBuilder, HttpError, Request, Response};
+pub use auth::Auth;
+pub use client::{Body, Client, ClientBuilder, HttpError, Options, Request, Response};
 pub use interpolate::{interpolate, Interpolated, Variables};
 pub use multipart::{Part, PartData};
-pub use prepare::{prepare, prepare_in, variables, PrepareError, Prepared};
+pub use prepare::{prepare, prepare_in, strip_json_comments, variables, PrepareError, Prepared};

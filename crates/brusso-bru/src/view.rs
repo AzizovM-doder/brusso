@@ -41,7 +41,8 @@ impl Document {
         }
     }
 
-    fn key_values(&self, block: &str) -> Vec<KeyValue> {
+    /// The pairs of a dictionary block, disabled ones included.
+    pub fn key_values(&self, block: &str) -> Vec<KeyValue> {
         self.entries(block).iter().map(KeyValue::from).collect()
     }
 
@@ -136,9 +137,63 @@ impl Document {
         self.key_values("params:path")
     }
 
+    /// `vars:post-response`: variable name to JavaScript expression.
+    pub fn response_vars(&self) -> Vec<KeyValue> {
+        self.local_names("vars:post-response")
+    }
+
+    /// The `assert` block: expression to `operator value`.
+    pub fn assertions(&self) -> Vec<KeyValue> {
+        self.key_values("assert")
+    }
+
+    pub fn pre_request_script(&self) -> &str {
+        self.text_block("script:pre-request").unwrap_or_default()
+    }
+
+    pub fn post_response_script(&self) -> &str {
+        self.text_block("script:post-response").unwrap_or_default()
+    }
+
+    pub fn tests(&self) -> &str {
+        self.text_block("tests").unwrap_or_default()
+    }
+
+    pub fn docs(&self) -> &str {
+        self.text_block("docs").unwrap_or_default()
+    }
+
+    /// The selected file of `body:file` and its `@contentType`.
+    pub fn body_file(&self) -> Option<(String, Option<String>)> {
+        let entry = self.entries("body:file").iter().find(|e| e.enabled)?;
+        let field = MultipartField::from(entry);
+        let path = match field.value {
+            PartValue::Files(paths) => paths.into_iter().next()?,
+            PartValue::Text(text) => text,
+        };
+        Some((path, field.content_type))
+    }
+
+    /// The `settings` block, which tunes how one request is sent.
+    pub fn settings(&self) -> Settings {
+        let get = |key: &str| self.get("settings", key).filter(|v| !v.is_empty());
+        let flag = |key: &str| get(key).map(|v| v == "true");
+        Settings {
+            encode_url: flag("encodeUrl").unwrap_or(false),
+            timeout_ms: get("timeout").and_then(|v| v.parse().ok()),
+            follow_redirects: flag("followRedirects"),
+            max_redirects: get("maxRedirects").and_then(|v| v.parse().ok()),
+            forward_authorization: flag("forwardAuthorizationHeader"),
+        }
+    }
+
     /// Request variables. The `@` marking a local variable is removed.
     pub fn request_vars(&self) -> Vec<KeyValue> {
-        let mut vars = self.key_values("vars:pre-request");
+        self.local_names("vars:pre-request")
+    }
+
+    fn local_names(&self, block: &str) -> Vec<KeyValue> {
+        let mut vars = self.key_values(block);
         for var in &mut vars {
             if let Some(name) = var.name.strip_prefix('@') {
                 var.name = name.to_string();
@@ -146,6 +201,17 @@ impl Document {
         }
         vars
     }
+}
+
+/// The `settings` block. `None` means the default applies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub encode_url: bool,
+    /// `0` means no limit.
+    pub timeout_ms: Option<u64>,
+    pub follow_redirects: Option<bool>,
+    pub max_redirects: Option<u32>,
+    pub forward_authorization: Option<bool>,
 }
 
 /// What one `body:multipart-form` entry sends.

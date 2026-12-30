@@ -1,6 +1,12 @@
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+
+use crate::auth::{self, Auth, Browser, Ntlm, OAuth2Error, Outgoing, TokenStore};
 use crate::multipart::{self, Part};
+use crate::util::{base64, unbase64};
 
 /// A fully resolved request.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -10,6 +16,9 @@ pub struct Request {
     /// In sending order; a name may appear more than once.
     pub headers: Vec<(String, String)>,
     pub body: Option<Body>,
+    /// Authentication applied while sending.
+    pub auth: Option<Auth>,
+    pub options: Options,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +30,29 @@ pub enum Body {
         boundary: String,
         parts: Vec<Part>,
     },
+    /// A file sent as it is, read when the request is sent.
+    File(PathBuf),
+}
+
+/// How one request is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    pub follow_redirects: bool,
+    pub max_redirects: u32,
+    pub timeout: Option<Duration>,
+    /// Keep the credentials when a redirect leads to another origin.
+    pub forward_authorization: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            follow_redirects: true,
+            max_redirects: 5,
+            timeout: None,
+            forward_authorization: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -35,6 +67,10 @@ pub struct Response {
     pub elapsed: Duration,
     /// The URL that answered, after redirects.
     pub url: String,
+    /// The headers of the last request, as far as Brusso set them.
+    pub sent_headers: Vec<(String, String)>,
+    /// The addresses that were redirected to, in order.
+    pub redirects: Vec<String>,
 }
 
 impl Response {
@@ -66,8 +102,16 @@ pub enum HttpError {
     Method(String),
     #[error("invalid header `{0}`")]
     Header(String),
+    #[error("invalid URL `{0}`")]
+    Url(String),
     #[error("cannot read file `{path}`: {reason}")]
     File { path: String, reason: String },
+    #[error("authentication failed: {0}")]
+    Auth(String),
+    #[error(transparent)]
+    OAuth2(#[from] OAuth2Error),
+    #[error("more than {0} redirects")]
+    Redirects(u32),
     #[error("request failed: {}", describe(.0))]
     Transport(#[from] reqwest::Error),
 }
@@ -84,10 +128,47 @@ fn describe(error: &dyn std::error::Error) -> String {
     message
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone)]
 pub struct ClientBuilder {
     timeout: Option<Duration>,
     no_proxy: bool,
+    proxy: Option<String>,
+    verify_tls: bool,
+    cookies: bool,
+    browser: Browser,
+}
+
+impl Default for ClientBuilder {
+    fn default() -> Self {
+        ClientBuilder {
+            timeout: None,
+            no_proxy: false,
+            proxy: None,
+            verify_tls: true,
+            cookies: true,
+            browser: Arc::new(open_in_browser),
+        }
+    }
+}
+
+/// Hands an address to the system's browser.
+fn open_in_browser(url: &str) {
+    let (program, first): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else if cfg!(target_os = "windows") {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else {
+        ("xdg-open", &[])
+    };
+    if let Ok(mut child) = std::process::Command::new(program)
+        .args(first)
+        .arg(url)
+        .spawn()
+    {
+        std::thread::spawn(move || child.wait());
+    } else {
+        eprintln!("brusso: open this address to sign in: {url}");
+    }
 }
 
 impl ClientBuilder {
@@ -103,25 +184,89 @@ impl ClientBuilder {
         self
     }
 
-    pub fn build(self) -> Result<Client, HttpError> {
-        let mut builder =
-            reqwest::Client::builder().user_agent(concat!("brusso/", env!("CARGO_PKG_VERSION")));
+    /// Send everything through this proxy.
+    pub fn proxy(mut self, url: impl Into<String>) -> Self {
+        self.proxy = Some(url.into());
+        self
+    }
+
+    /// Whether server certificates are checked. On by default.
+    pub fn verify_tls(mut self, verify: bool) -> Self {
+        self.verify_tls = verify;
+        self
+    }
+
+    /// Whether cookies are kept and sent back. On by default.
+    pub fn cookies(mut self, cookies: bool) -> Self {
+        self.cookies = cookies;
+        self
+    }
+
+    /// How an OAuth 2 sign-in page is opened.
+    pub fn browser(mut self, open: Browser) -> Self {
+        self.browser = open;
+        self
+    }
+
+    fn http(
+        &self,
+        jar: &Option<Arc<reqwest::cookie::Jar>>,
+    ) -> Result<reqwest::ClientBuilder, HttpError> {
+        // Redirects are followed by `Client::send`, which signs every hop.
+        let mut builder = reqwest::Client::builder()
+            .user_agent(concat!("brusso/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::none());
         if let Some(timeout) = self.timeout {
             builder = builder.timeout(timeout);
         }
         if self.no_proxy {
             builder = builder.no_proxy();
+        } else if let Some(proxy) = &self.proxy {
+            builder = builder.proxy(reqwest::Proxy::all(proxy)?);
         }
+        if !self.verify_tls {
+            builder = builder.tls_danger_accept_invalid_certs(true);
+        }
+        if let Some(jar) = jar {
+            builder = builder.cookie_provider(jar.clone());
+        }
+        Ok(builder)
+    }
+
+    pub fn build(self) -> Result<Client, HttpError> {
+        let jar = self.cookies.then(Arc::default);
         Ok(Client {
-            inner: builder.build()?,
+            inner: self.http(&jar)?.build()?,
+            jar,
+            tokens: TokenStore::default(),
+            options: self,
         })
     }
 }
 
 /// Sends requests, reusing connections between them.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Client {
     inner: reqwest::Client,
+    jar: Option<Arc<reqwest::cookie::Jar>>,
+    tokens: TokenStore,
+    options: ClientBuilder,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Client")
+    }
+}
+
+/// What a single exchange needs.
+#[derive(Clone)]
+struct Hop {
+    method: reqwest::Method,
+    url: url::Url,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    has_body: bool,
 }
 
 impl Client {
@@ -133,51 +278,266 @@ impl Client {
         ClientBuilder::default()
     }
 
+    /// The OAuth 2 tokens fetched so far.
+    pub fn tokens(&self) -> &TokenStore {
+        &self.tokens
+    }
+
+    /// The `Cookie` header the jar would send to `url`.
+    pub fn cookies_for(&self, url: &str) -> Option<String> {
+        use reqwest::cookie::CookieStore as _;
+        let url = url::Url::parse(url).ok()?;
+        let value = self.jar.as_ref()?.cookies(&url)?;
+        value.to_str().ok().map(str::to_string)
+    }
+
     pub async fn send(&self, request: &Request) -> Result<Response, HttpError> {
         let method = reqwest::Method::from_bytes(request.method.as_bytes())
             .map_err(|_| HttpError::Method(request.method.clone()))?;
-
-        let mut headers = reqwest::header::HeaderMap::new();
-        for (name, value) in &request.headers {
-            let invalid = || HttpError::Header(name.clone());
-            headers.append(
-                reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?,
-                reqwest::header::HeaderValue::from_str(value).map_err(|_| invalid())?,
-            );
-        }
-
-        let mut builder = self.inner.request(method, &request.url).headers(headers);
-        match &request.body {
-            Some(Body::Bytes(bytes)) => builder = builder.body(bytes.clone()),
-            Some(Body::Multipart { boundary, parts }) => {
-                builder = builder.body(multipart::encode(boundary, parts).await?);
-            }
-            None => {}
-        }
-
-        let started = Instant::now();
-        let response = builder.send().await?;
-        let status = response.status();
-        let url = response.url().to_string();
-        let headers = response
-            .headers()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.to_string(),
-                    String::from_utf8_lossy(value.as_bytes()).into_owned(),
-                )
-            })
-            .collect();
-        let body = response.bytes().await?.to_vec();
-
-        Ok(Response {
-            status: status.as_u16(),
-            status_text: status.canonical_reason().unwrap_or_default().to_string(),
-            headers,
-            body,
-            elapsed: started.elapsed(),
+        let url = url::Url::parse(&request.url).map_err(|_| HttpError::Url(request.url.clone()))?;
+        let body = match &request.body {
+            Some(Body::Bytes(bytes)) => bytes.clone(),
+            Some(Body::Multipart { boundary, parts }) => multipart::encode(boundary, parts).await?,
+            Some(Body::File(path)) => multipart::read_file(path).await?,
+            None => Vec::new(),
+        };
+        let mut hop = Hop {
+            method,
             url,
-        })
+            headers: request.headers.clone(),
+            body,
+            has_body: request.body.is_some(),
+        };
+
+        if let Some(Auth::OAuth2(oauth)) = &request.auth {
+            let token =
+                auth::fetch_token(&self.inner, &self.tokens, &self.options.browser, oauth).await?;
+            let token = token
+                .map(|t| {
+                    if oauth.use_id_token {
+                        t.id_token
+                    } else {
+                        t.access_token
+                    }
+                })
+                .filter(|t| !t.is_empty());
+            match token {
+                Some(token) if oauth.in_url => {
+                    let key = if oauth.query_key.is_empty() {
+                        "access_token"
+                    } else {
+                        &oauth.query_key
+                    };
+                    hop.url.query_pairs_mut().append_pair(key, &token);
+                }
+                Some(token) => {
+                    let value = format!("{} {token}", oauth.header_prefix);
+                    hop.headers
+                        .retain(|(n, _)| !n.eq_ignore_ascii_case("authorization"));
+                    hop.headers
+                        .push(("authorization".into(), value.trim().to_string()));
+                }
+                None => {
+                    return Err(HttpError::Auth(
+                        "there is no OAuth 2 token and fetching one is switched off".into(),
+                    ))
+                }
+            }
+        }
+
+        let options = request.options;
+        let origin = hop.url.origin();
+        let started = Instant::now();
+        let mut redirects = Vec::new();
+        loop {
+            let same_origin = hop.url.origin() == origin;
+            let auth = request
+                .auth
+                .as_ref()
+                .filter(|_| same_origin || options.forward_authorization);
+            let (response, sent) = self.exchange(&hop, auth, options.timeout).await?;
+
+            let status = response.status().as_u16();
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
+                .filter(|_| {
+                    options.follow_redirects && matches!(status, 301 | 302 | 303 | 307 | 308)
+                })
+                .and_then(|location| hop.url.join(location).ok())
+                .filter(|url| matches!(url.scheme(), "http" | "https"));
+            let Some(location) = location else {
+                return finish(response, sent, redirects, started).await;
+            };
+            if redirects.len() as u32 >= options.max_redirects {
+                return Err(HttpError::Redirects(options.max_redirects));
+            }
+            let to_get = (status == 303 && hop.method != reqwest::Method::HEAD)
+                || (matches!(status, 301 | 302) && hop.method == reqwest::Method::POST);
+            if to_get {
+                hop.method = reqwest::Method::GET;
+                hop.body.clear();
+                hop.has_body = false;
+                hop.headers
+                    .retain(|(n, _)| !n.to_ascii_lowercase().starts_with("content-"));
+            }
+            hop.headers.retain(|(n, _)| !n.eq_ignore_ascii_case("host"));
+            if location.origin() != origin && !options.forward_authorization {
+                hop.headers.retain(|(n, _)| {
+                    !["authorization", "cookie", "proxy-authorization"]
+                        .iter()
+                        .any(|secret| n.eq_ignore_ascii_case(secret))
+                });
+            }
+            redirects.push(location.to_string());
+            hop.url = location;
+        }
     }
+
+    /// One request and its response, including the extra round trips of
+    /// challenge based authentication.
+    async fn exchange(
+        &self,
+        hop: &Hop,
+        auth: Option<&Auth>,
+        timeout: Option<Duration>,
+    ) -> Result<(reqwest::Response, Vec<(String, String)>), HttpError> {
+        let mut hop = hop.clone();
+        if let Some(auth) = auth {
+            let method = hop.method.as_str().to_string();
+            let mut outgoing = Outgoing {
+                method: &method,
+                url: &mut hop.url,
+                headers: &mut hop.headers,
+                body: &mut hop.body,
+            };
+            auth::sign(auth, &mut outgoing).map_err(HttpError::Auth)?;
+            hop.has_body |= !hop.body.is_empty();
+        }
+        match auth {
+            Some(Auth::Ntlm(ntlm)) => self.ntlm(hop, ntlm, timeout).await,
+            Some(Auth::Digest(digest)) => {
+                let first = transmit(&self.inner, &hop, timeout).await?;
+                if first.status() != reqwest::StatusCode::UNAUTHORIZED {
+                    return Ok((first, hop.headers));
+                }
+                let uri = match hop.url.query() {
+                    Some(query) => format!("{}?{query}", hop.url.path()),
+                    None => hop.url.path().to_string(),
+                };
+                let answer = first
+                    .headers()
+                    .get_all(reqwest::header::WWW_AUTHENTICATE)
+                    .iter()
+                    .filter_map(|v| v.to_str().ok())
+                    .find_map(|c| digest.answer(c, hop.method.as_str(), &uri));
+                let Some(answer) = answer else {
+                    return Ok((first, hop.headers));
+                };
+                hop.headers
+                    .retain(|(n, _)| !n.eq_ignore_ascii_case("authorization"));
+                hop.headers.push(("authorization".into(), answer));
+                let second = transmit(&self.inner, &hop, timeout).await?;
+                Ok((second, hop.headers))
+            }
+            _ => Ok((transmit(&self.inner, &hop, timeout).await?, hop.headers)),
+        }
+    }
+
+    async fn ntlm(
+        &self,
+        mut hop: Hop,
+        ntlm: &Ntlm,
+        timeout: Option<Duration>,
+    ) -> Result<(reqwest::Response, Vec<(String, String)>), HttpError> {
+        // A client of its own, so that both messages share one connection.
+        let http = self.options.http(&self.jar)?.http1_only().build()?;
+        let message = |bytes: Vec<u8>| format!("NTLM {}", base64(bytes));
+        let mut first = hop.clone();
+        first.body.clear();
+        first.has_body = false;
+        first
+            .headers
+            .retain(|(n, _)| !n.eq_ignore_ascii_case("authorization"));
+        first
+            .headers
+            .push(("authorization".into(), message(Ntlm::negotiate())));
+        let response = transmit(&http, &first, timeout).await?;
+        let challenge = response
+            .headers()
+            .get_all(reqwest::header::WWW_AUTHENTICATE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|v| unbase64(v.trim().strip_prefix("NTLM ")?));
+        hop.headers
+            .retain(|(n, _)| !n.eq_ignore_ascii_case("authorization"));
+        if let Some(challenge) = challenge {
+            // The connection is free again once the body has been read.
+            response.bytes().await?;
+            let answer = ntlm
+                .authenticate(&challenge)
+                .ok_or_else(|| HttpError::Auth("the NTLM challenge is not valid".into()))?;
+            hop.headers.push(("authorization".into(), message(answer)));
+        }
+        let response = transmit(&http, &hop, timeout).await?;
+        Ok((response, hop.headers))
+    }
+}
+
+async fn transmit(
+    http: &reqwest::Client,
+    hop: &Hop,
+    timeout: Option<Duration>,
+) -> Result<reqwest::Response, HttpError> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in &hop.headers {
+        let invalid = || HttpError::Header(name.clone());
+        headers.append(
+            HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?,
+            HeaderValue::from_str(value).map_err(|_| invalid())?,
+        );
+    }
+    let mut builder = http
+        .request(hop.method.clone(), hop.url.clone())
+        .headers(headers);
+    if hop.has_body {
+        builder = builder.body(hop.body.clone());
+    }
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
+    }
+    Ok(builder.send().await?)
+}
+
+async fn finish(
+    response: reqwest::Response,
+    sent_headers: Vec<(String, String)>,
+    redirects: Vec<String>,
+    started: Instant,
+) -> Result<Response, HttpError> {
+    let status = response.status();
+    let url = response.url().to_string();
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.to_string(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
+    let body = response.bytes().await?.to_vec();
+
+    Ok(Response {
+        status: status.as_u16(),
+        status_text: status.canonical_reason().unwrap_or_default().to_string(),
+        headers,
+        body,
+        elapsed: started.elapsed(),
+        url,
+        sent_headers,
+        redirects,
+    })
 }

@@ -1,9 +1,15 @@
 //! The GPUI window.
 
 mod app;
+mod auth;
+mod dialogs;
+mod environments;
 mod multipart;
 mod request;
 mod rows;
+mod run_view;
+mod session;
+mod settings;
 mod theme;
 
 use std::path::PathBuf;
@@ -11,7 +17,7 @@ use std::path::PathBuf;
 use gpui::{px, size, AppContext as _, Bounds, KeyBinding, WindowBounds, WindowOptions};
 use gpui_component::Root;
 
-gpui::actions!(brusso, [SendRequest, SaveRequest]);
+gpui::actions!(brusso, [SendRequest, SaveRequest, CloseTab, NewRequest]);
 
 /// Opens the main window and runs until it is closed.
 pub fn run(collection: Option<PathBuf>) {
@@ -20,14 +26,16 @@ pub fn run(collection: Option<PathBuf>) {
         .run(move |cx| {
             gpui_component::init(cx);
             theme::apply(false, cx);
-            let (send, save) = if cfg!(target_os = "macos") {
-                ("cmd-enter", "cmd-s")
+            let [send, save, close, new] = if cfg!(target_os = "macos") {
+                ["cmd-enter", "cmd-s", "cmd-w", "cmd-n"]
             } else {
-                ("ctrl-enter", "ctrl-s")
+                ["ctrl-enter", "ctrl-s", "ctrl-w", "ctrl-n"]
             };
             cx.bind_keys([
                 KeyBinding::new(send, SendRequest, None),
                 KeyBinding::new(save, SaveRequest, None),
+                KeyBinding::new(close, CloseTab, None),
+                KeyBinding::new(new, NewRequest, None),
             ]);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

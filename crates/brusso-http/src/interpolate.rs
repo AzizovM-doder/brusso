@@ -66,9 +66,17 @@ fn expand<'a>(
                 expand(value, variables, stack, budget, out);
                 stack.pop();
             }
-            _ => {
-                out.unresolved.insert(name.to_string());
-                push_capped(&mut out.text, placeholder);
+            found => {
+                let generated = (found.is_none())
+                    .then(|| crate::util::dynamic_variable(name))
+                    .flatten();
+                match generated {
+                    Some(value) => push_capped(&mut out.text, &value),
+                    None => {
+                        out.unresolved.insert(name.to_string());
+                        push_capped(&mut out.text, placeholder);
+                    }
+                }
             }
         }
         rest = &rest[end..];

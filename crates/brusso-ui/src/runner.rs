@@ -23,29 +23,40 @@ fn runtime() -> std::io::Result<&'static Runtime> {
     Ok(RUNTIME.get_or_init(|| runtime))
 }
 
-/// A request on its way. It can be awaited from any executor, and dropping it
-/// cancels the exchange.
-pub struct InFlight(JoinHandle<Result<Response, String>>);
+/// A task on its way. It can be awaited from any executor, and dropping it
+/// cancels it.
+pub struct InFlight<T>(JoinHandle<T>);
 
-impl Future for InFlight {
-    type Output = Result<Response, String>;
+impl<T> Future for InFlight<T> {
+    type Output = Result<T, String>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         Pin::new(&mut self.0)
             .poll(cx)
-            .map(|joined| joined.unwrap_or_else(|e| Err(format!("request failed: {e}"))))
+            .map(|joined| joined.map_err(|e| format!("request failed: {e}")))
     }
 }
 
-impl Drop for InFlight {
+impl<T> Drop for InFlight<T> {
     fn drop(&mut self) {
         self.0.abort();
     }
 }
 
-pub fn send(client: Client, request: Request) -> Result<InFlight, String> {
+pub fn spawn<F>(future: F) -> Result<InFlight<F::Output>, String>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
     let runtime = runtime().map_err(|e| format!("cannot start the HTTP runtime: {e}"))?;
-    Ok(InFlight(runtime.spawn(async move {
-        client.send(&request).await.map_err(|e| e.to_string())
-    })))
+    Ok(InFlight(runtime.spawn(future)))
+}
+
+/// Sends one prepared request.
+pub fn send(
+    client: Client,
+    request: Request,
+) -> Result<impl Future<Output = Result<Response, String>>, String> {
+    let in_flight = spawn(async move { client.send(&request).await.map_err(|e| e.to_string()) })?;
+    Ok(async move { in_flight.await? })
 }

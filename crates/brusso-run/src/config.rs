@@ -1,0 +1,115 @@
+//! The user's settings and the values of secret variables, kept outside the
+//! collections.
+
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+const MAX_RECENT: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub dark: bool,
+    pub verify_tls: bool,
+    /// 0 means no limit.
+    pub timeout_ms: u64,
+    /// Empty uses the system's proxy.
+    pub proxy: String,
+    pub cookies: bool,
+    /// Run scripts, assertions and tests.
+    pub scripts: bool,
+    pub runner_delay_ms: u64,
+    /// Collections opened before, newest first.
+    pub recent: Vec<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            dark: false,
+            verify_tls: true,
+            timeout_ms: 0,
+            proxy: String::new(),
+            cookies: true,
+            scripts: true,
+            runner_delay_ms: 0,
+            recent: Vec::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn remember(&mut self, collection: &Path) {
+        self.recent.retain(|p| p != collection);
+        self.recent.insert(0, collection.to_path_buf());
+        self.recent.truncate(MAX_RECENT);
+    }
+}
+
+/// Secret values by collection folder, then environment, then name.
+pub type Secrets = BTreeMap<PathBuf, BTreeMap<String, BTreeMap<String, String>>>;
+
+/// The folder Brusso keeps its files in.
+#[derive(Debug, Clone)]
+pub struct Store(pub Option<PathBuf>);
+
+impl Store {
+    /// `$BRUSSO_CONFIG`, else the platform's configuration folder.
+    pub fn user() -> Self {
+        let var = |name: &str| {
+            std::env::var_os(name)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
+        Store(var("BRUSSO_CONFIG").or_else(|| {
+            var("XDG_CONFIG_HOME")
+                .or_else(|| var("APPDATA"))
+                .or_else(|| var("HOME").map(|h| h.join(".config")))
+                .map(|base| base.join("brusso"))
+        }))
+    }
+
+    fn read<T: serde::de::DeserializeOwned + Default>(&self, name: &str) -> T {
+        self.0
+            .as_ref()
+            .and_then(|folder| std::fs::read_to_string(folder.join(name)).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Writes through a temporary file that only the user can read.
+    fn write(&self, name: &str, value: &impl Serialize) -> std::io::Result<()> {
+        let Some(folder) = &self.0 else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(folder)?;
+        let text = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
+        let temporary = folder.join(format!(".{name}.{}.tmp", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&temporary)?;
+        file.write_all(&text)?;
+        std::fs::rename(temporary, folder.join(name))
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.read("config.json")
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> std::io::Result<()> {
+        self.write("config.json", settings)
+    }
+
+    pub fn secrets(&self) -> Secrets {
+        self.read("secrets.json")
+    }
+
+    pub fn save_secrets(&self, secrets: &Secrets) -> std::io::Result<()> {
+        self.write("secrets.json", secrets)
+    }
+}

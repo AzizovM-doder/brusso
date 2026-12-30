@@ -1,0 +1,13 @@
+headers {
+  X-Client: brusso
+}
+
+auth {
+  mode: none
+}
+
+tests {
+  test("the server answered", function () {
+    expect(res.getStatus()).to.be.below(500);
+  });
+}

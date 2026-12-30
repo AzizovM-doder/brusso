@@ -1,0 +1,16 @@
+//! Everything between a collection on disk and a finished exchange: loading,
+//! inherited settings, scripts, sending, tests and the collection runner.
+//! There is no user interface here.
+
+pub mod collection;
+pub mod config;
+pub mod draft;
+pub mod edit;
+mod exec;
+pub mod inherit;
+mod runner;
+pub mod save;
+
+pub use brusso_script::{Log, TestResult};
+pub use exec::{Context, Outcome, Sent, State};
+pub use runner::{requests_in, run_all, Progress, RunItem, RunOptions};

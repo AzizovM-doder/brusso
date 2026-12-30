@@ -9,11 +9,34 @@ use brusso_bru::{
 
 pub const METHODS: [&str; 7] = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
 /// Body modes [`brusso_http::prepare`] can send.
-pub const BODY_MODES: [&str; 5] = ["none", "json", "text", "xml", MULTIPART];
+pub const BODY_MODES: [&str; 9] = [
+    "none",
+    "json",
+    "text",
+    "xml",
+    "sparql",
+    "graphql",
+    "formUrlEncoded",
+    MULTIPART,
+    "file",
+];
 /// Bruno's name for a `multipart/form-data` body.
 pub const MULTIPART: &str = "multipartForm";
 /// Auth modes [`brusso_http::prepare`] understands.
-pub const AUTH_MODES: [&str; 5] = ["none", "inherit", "basic", "bearer", "apikey"];
+pub const AUTH_MODES: [&str; 12] = [
+    "none",
+    "inherit",
+    "basic",
+    "bearer",
+    "apikey",
+    "oauth2",
+    "digest",
+    "oauth1",
+    "awsv4",
+    "ntlm",
+    "wsse",
+    "akamai-edgegrid",
+];
 
 const METHOD_BLOCKS: [&str; 10] = [
     "get", "post", "put", "delete", "patch", "head", "options", "trace", "connect", "http",
@@ -46,6 +69,55 @@ fn push_block(doc: &mut Document, name: &str, content: Content) {
             content,
         }),
     });
+}
+
+/// Removes `key` from a dictionary block, and the block once it is empty.
+pub fn remove_field(doc: &mut Document, block: &str, key: &str) {
+    let mut entries = doc.entries(block).to_vec();
+    let before = entries.len();
+    entries.retain(|e| e.key != key);
+    if entries.len() != before {
+        set_entries(doc, block, entries);
+    }
+}
+
+/// Writes a text block such as `tests`; empty text removes it.
+pub fn set_text(doc: &mut Document, name: &str, text: &str) {
+    let text = &text.replace("\r\n", "\n");
+    if doc.text_block(name).unwrap_or_default() == text {
+        return;
+    }
+    match block_index(doc, name) {
+        Some(index) if text.is_empty() => {
+            doc.nodes.remove(index);
+        }
+        Some(index) => {
+            if let Item::Block(block) = &mut doc.nodes[index].item {
+                block.content = Content::Text(text.to_string());
+            }
+        }
+        None => push_block(doc, name, Content::Text(text.to_string())),
+    }
+}
+
+/// Sets the file of `body:file` and its content type.
+pub fn set_body_file(doc: &mut Document, path: &str, content_type: &str) {
+    let (old_path, old_type) = doc.body_file().unwrap_or_default();
+    if old_path == path && old_type.as_deref().unwrap_or_default() == content_type {
+        return;
+    }
+    let entries = if path.is_empty() {
+        Vec::new()
+    } else {
+        let field = MultipartField {
+            name: "file".to_string(),
+            value: PartValue::Files(vec![path.to_string()]),
+            content_type: (!content_type.is_empty()).then(|| content_type.to_string()),
+            enabled: true,
+        };
+        vec![field.to_entry(None)]
+    };
+    set_entries(doc, "body:file", entries);
 }
 
 /// Sets `key` in a dictionary block, creating either as needed.

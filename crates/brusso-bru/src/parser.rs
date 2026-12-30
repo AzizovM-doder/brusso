@@ -85,6 +85,7 @@ enum Kind {
 fn kind_of(name: &str) -> Kind {
     const DICTS: &[&str] = &[
         "meta",
+        "auth",
         "get",
         "post",
         "put",
