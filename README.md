@@ -1,6 +1,7 @@
 # Brusso
 
-Клиенти desktop барои API бо Rust, мувофиқ бо файлҳои `.bru`-и Bruno.
+Клиенти desktop барои API бо Rust, мувофиқ бо файлҳои `.bru` ва YAML
+(OpenCollection)-и Bruno.
 
 ## Crate-ҳо
 
@@ -67,8 +68,10 @@ cargo build --release -p brusso-ui
 
 **Collection**
 
-- `collection.bru` ва `folder.bru`: headers, auth, vars, script, tests;
-  `bruno.json` (`name`, `scripts.flow`), `.env` (`{{process.env.NAME}}`).
+- Ҳарду формат: `.bru` (`bruno.json`) ва YAML-и OpenCollection
+  (`opencollection.yml`). Collection-и нав бо YAML сохта мешавад, мисли Bruno.
+- Танзимоти collection ва folder: headers, auth, vars, script, tests; ном ва
+  `scripts.flow`; `.env` (`{{process.env.NAME}}`).
 - Request, folder ва collection-и нав; rename, duplicate, delete (клики рост
   дар дарахт), ҷустуҷӯ, tab-ҳо.
 - Таҳрири environment ва secret variable-ҳо.
@@ -135,9 +138,21 @@ cargo build --release -p brusso-ui
 - `.bru`-и collection-и бегона метавонад файли берун аз папкаро нишон диҳад.
   Пеш аз **Send** роҳи файлҳоро бинед.
 
+## Формати YAML (OpenCollection)
+
+- Бо файлҳое санҷида шудааст, ки китобхонаи худи Bruno
+  (`@usebruno/filestore` 0.15.0) навиштааст, ва файлҳои Brusso бо ҳамон
+  китобхона хонда мешаванд. Бо худи барномаи Bruno санҷида нашудааст.
+- Ҳангоми save танҳо қисми тағйирёфта аз нав навишта мешавад. `examples`,
+  `description` ва калидҳои номаълум мемонанд.
+- **Comment-ҳои `#` дар файли тағйирёфта гум мешаванд.**
+- gRPC ва WebSocket танҳо дар рӯйхат дида мешаванд, фиристода намешаванд.
+- Табдил додани collection-и `.bru` ба YAML дар Brusso ҳанӯз нест.
+
 ## Нигоҳ доштан чӣ гуна кор мекунад
 
-- Блокҳое, ки тағйир надодаед (аз ҷумла номаълумҳо), байт ба байт мемонанд.
+- Дар `.bru` блокҳое, ки тағйир надодаед (аз ҷумла номаълумҳо), байт ба байт
+  мемонанд.
 - Блоки тағйирёфта аз нав навишта мешавад: сатрҳои холӣ ва фосилаҳои дохили
   он ба шакли оддии Bruno меоянд.
 - Матни нав пеш аз навиштан аз нав parse карда мешавад. Агар он ба request-и
@@ -164,10 +179,10 @@ cargo build --release -p brusso-ui
 
 ## Ҳанӯз нест
 
-- gRPC, WebSocket; формати нави YAML (OpenCollection).
+- gRPC, WebSocket.
 - Import/export (Postman, OpenAPI), Git дар UI, code generator, response
   examples, global environment.
-- Client certificate ва proxy-и алоҳидаи collection аз `bruno.json`.
+- Client certificate ва proxy-и алоҳидаи collection.
 - Runner: iteration бо CSV/JSON ва ҳисобот; CLI.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
@@ -208,4 +223,4 @@ OAuth 1 бо мисолҳои расмии стандарт санҷида шу�
 
 Ҳуҷҷати расмии Bruno мегӯяд, ки `.bru` кӯҳна (deprecated) шудааст, дастгирӣ дар
 январи 2028 тамом мешавад ва collection-ҳои нав бо YAML (OpenCollection) сохта
-мешаванд.
+мешаванд. Brusso ҳардуро мехонад ва менависад.

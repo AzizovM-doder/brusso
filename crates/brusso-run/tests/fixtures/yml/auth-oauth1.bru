@@ -1,0 +1,28 @@
+meta {
+  name: a
+  type: http
+  seq: 1
+}
+
+get {
+  url: http://x
+  body: none
+  auth: oauth1
+}
+
+auth:oauth1 {
+  consumer_key: ck
+  consumer_secret: cs
+  access_token: at
+  token_secret: ats
+  callback_url: cb
+  verifier: vf
+  signature_method: HMAC-SHA1
+  private_key: @file(pk)
+  timestamp: 1
+  nonce: n
+  version: 1.0
+  realm: rl
+  placement: header
+  include_body_hash: true
+}

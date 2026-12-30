@@ -1,0 +1,23 @@
+info:
+  name: a
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: http://x
+  auth:
+    type: awsv4
+    accessKeyId: a
+    secretAccessKey: s
+    sessionToken: t
+    service: sv
+    region: r
+    profileName: pn
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

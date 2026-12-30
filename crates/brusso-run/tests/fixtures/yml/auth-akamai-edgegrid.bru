@@ -1,0 +1,22 @@
+meta {
+  name: a
+  type: http
+  seq: 1
+}
+
+get {
+  url: http://x
+  body: none
+  auth: akamai-edgegrid
+}
+
+auth:akamai-edgegrid {
+  accessToken: at
+  clientToken: ct
+  clientSecret: cs
+  nonce: n
+  timestamp: ts
+  baseURL: bu
+  headersToSign: h
+  maxBodySize: 10
+}

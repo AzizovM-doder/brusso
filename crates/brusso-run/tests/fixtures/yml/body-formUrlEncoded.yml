@@ -1,0 +1,24 @@
+info:
+  name: "true"
+  type: http
+  seq: 2
+
+http:
+  method: PUT
+  url: http://x/{{id}}
+  body:
+    type: form-urlencoded
+    data:
+      - name: a
+        value: "1"
+      - name: b
+        value: two words
+        disabled: true
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

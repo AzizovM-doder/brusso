@@ -1,0 +1,12 @@
+info:
+  name: F
+  type: folder
+  seq: 2
+
+request:
+  headers:
+    - name: h
+      value: v
+  auth:
+    type: bearer
+    token: "{{t}}"

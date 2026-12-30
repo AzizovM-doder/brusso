@@ -1,0 +1,36 @@
+auth {
+  mode: basic
+}
+
+auth:basic {
+  username: u
+  password: p
+}
+
+headers {
+  x: 1
+  ~y: 2
+}
+
+vars:pre-request {
+  a: 1
+}
+
+vars:post-response {
+  t: res.body.t
+}
+
+script:pre-request {
+  a();
+  b();
+}
+
+tests {
+  c();
+}
+
+docs {
+  # Hi
+
+  text
+}

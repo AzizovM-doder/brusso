@@ -1,0 +1,22 @@
+info:
+  name: q
+  type: graphql
+  seq: 1
+
+graphql:
+  method: POST
+  url: http://x
+  body:
+    query: |-
+      query {
+        a
+      }
+    variables: '{"a":1}'
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

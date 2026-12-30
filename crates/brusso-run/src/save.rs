@@ -12,6 +12,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use brusso_bru::{Document, UpdateError};
 
+use crate::format::Format;
+use crate::yml;
+
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
     #[error("the file was changed by another program")]
@@ -22,6 +25,8 @@ pub enum SaveError {
     ReadOnly,
     #[error(transparent)]
     Invalid(#[from] UpdateError),
+    #[error("{0}")]
+    Yaml(String),
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -43,7 +48,7 @@ pub fn save(
     loaded: &str,
     overwrite: bool,
 ) -> Result<String, SaveError> {
-    let text = doc.update(loaded)?;
+    let text = render(path, doc, loaded)?;
     // Write through a symlink instead of replacing it with a regular file.
     let (target, permissions) = match path.canonicalize() {
         Ok(target) => {
@@ -75,7 +80,15 @@ pub fn save(
     Ok(text)
 }
 
-/// A name that no `.bru` listing picks up.
+/// The new content of `path`, in its own format.
+pub(crate) fn render(path: &Path, doc: &Document, loaded: &str) -> Result<String, SaveError> {
+    match Format::of_file(path) {
+        Format::Bru => Ok(doc.update(loaded)?),
+        Format::Yml => yml::write(doc, loaded).map_err(SaveError::Yaml),
+    }
+}
+
+/// A name that no `.bru` or `.yml` listing picks up.
 fn temporary(folder: &Path) -> PathBuf {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let count = COUNT.fetch_add(1, Ordering::Relaxed);

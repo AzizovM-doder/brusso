@@ -1,0 +1,25 @@
+info:
+  name: a
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: http://x
+  auth:
+    type: akamai-edgegrid
+    accessToken: at
+    clientToken: ct
+    clientSecret: cs
+    nonce: n
+    timestamp: ts
+    baseURL: bu
+    headersToSign: h
+    maxBodySize: 10
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

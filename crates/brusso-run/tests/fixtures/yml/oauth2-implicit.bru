@@ -1,0 +1,29 @@
+meta {
+  name: a
+  type: http
+  seq: 1
+}
+
+get {
+  url: http://x
+  body: none
+  auth: oauth2
+}
+
+auth:oauth2 {
+  grant_type: implicit
+  callback_url: cb
+  authorization_url: au
+  client_id: ci
+  scope: sc
+  state: st
+  credentials_id: cid
+  token_source: id_token
+  token_placement: url
+  token_query_key: qk
+  auto_fetch_token: false
+}
+
+auth:oauth2:additional_params:auth_req:queryparams {
+  a1: v1
+}

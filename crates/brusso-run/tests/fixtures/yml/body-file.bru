@@ -1,0 +1,16 @@
+meta {
+  name: true
+  type: http
+  seq: 2
+}
+
+put {
+  url: http://x/{{id}}
+  body: file
+  auth: inherit
+}
+
+body:file {
+  file: @file(a.bin) @contentType(application/octet-stream)
+  ~file: @file(b.txt) @contentType(text/plain)
+}

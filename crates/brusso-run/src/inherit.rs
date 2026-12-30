@@ -1,4 +1,4 @@
-//! Folding `collection.bru` and `folder.bru` into a request.
+//! Folding the collection and folder settings into a request.
 
 use std::path::{Path, PathBuf};
 
@@ -6,8 +6,9 @@ use brusso_bru::{Block, Content, Document, Entry, Item, KeyValue, Node};
 
 use crate::collection::read_document;
 use crate::draft;
+use crate::format::Format;
 
-/// `collection.bru` followed by the `folder.bru` of every folder down to the
+/// The collection settings followed by those of every folder down to the
 /// request, outermost first.
 #[derive(Debug, Clone, Default)]
 pub struct Chain {
@@ -32,14 +33,15 @@ impl Chain {
                 }
             }
         };
-        let collection = read(root.join("collection.bru"));
+        let format = Format::of_collection(root);
+        let collection = read(root.join(format.collection_file()));
         let mut folders = Vec::new();
         if let Ok(relative) = request.strip_prefix(root) {
             let mut folder = root.to_path_buf();
             let parts: Vec<_> = relative.parent().into_iter().flatten().collect();
             for part in parts {
                 folder.push(part);
-                folders.extend(read(folder.join("folder.bru")));
+                folders.extend(read(folder.join(format.folder_file())));
             }
         }
         chain.collection = collection;

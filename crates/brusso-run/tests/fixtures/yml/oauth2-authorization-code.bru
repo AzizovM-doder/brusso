@@ -1,0 +1,43 @@
+meta {
+  name: a
+  type: http
+  seq: 1
+}
+
+get {
+  url: http://x
+  body: none
+  auth: oauth2
+}
+
+auth:oauth2 {
+  grant_type: authorization_code
+  callback_url: cb
+  authorization_url: au
+  access_token_url: tu
+  refresh_token_url: ru
+  client_id: ci
+  client_secret: cs
+  scope: sc
+  state: st
+  pkce: true
+  credentials_placement: body
+  credentials_id: cid
+  token_source: id_token
+  token_placement: url
+  token_query_key: qk
+  auto_fetch_token: false
+  auto_refresh_token: true
+}
+
+auth:oauth2:additional_params:auth_req:queryparams {
+  a1: v1
+}
+
+auth:oauth2:additional_params:access_token_req:body {
+  t1: v2
+}
+
+auth:oauth2:additional_params:refresh_token_req:headers {
+  r1: v3
+}

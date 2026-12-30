@@ -431,8 +431,9 @@ impl Host for ScriptHost {
         }
         let root = self.context.root.as_ref().ok_or("no collection is open")?;
         let mut file = root.join(path);
-        if file.extension().is_none_or(|e| e != "bru") {
-            file.as_mut_os_string().push(".bru");
+        let extension = crate::format::Format::of_collection(root).extension();
+        if file.extension().is_none_or(|e| e != extension) {
+            file.as_mut_os_string().push(format!(".{extension}"));
         }
         let file = file
             .canonicalize()

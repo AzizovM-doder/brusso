@@ -1,0 +1,50 @@
+info:
+  name: a
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: http://x
+  auth:
+    type: oauth2
+    flow: authorization_code
+    authorizationUrl: au
+    accessTokenUrl: tu
+    refreshTokenUrl: ru
+    callbackUrl: cb
+    credentials:
+      clientId: ci
+      clientSecret: cs
+      placement: body
+    additionalParameters:
+      authorizationRequest:
+        - name: a1
+          placement: query
+          value: v1
+      accessTokenRequest:
+        - name: t1
+          placement: body
+          value: v2
+      refreshTokenRequest:
+        - name: r1
+          placement: header
+          value: v3
+    scope: sc
+    state: st
+    pkce: {}
+    tokenConfig:
+      id: cid
+      placement:
+        query: qk
+      source: id_token
+    settings:
+      autoFetchToken: false
+      autoRefreshToken: true
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

@@ -1,0 +1,20 @@
+meta {
+  name: a
+  type: http
+  seq: 1
+}
+
+get {
+  url: http://x
+  body: none
+  auth: awsv4
+}
+
+auth:awsv4 {
+  accessKeyId: a
+  secretAccessKey: s
+  sessionToken: t
+  service: sv
+  region: r
+  profileName: pn
+}

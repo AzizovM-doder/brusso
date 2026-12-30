@@ -1,0 +1,15 @@
+meta {
+  name: true
+  type: http
+  seq: 2
+}
+
+put {
+  url: http://x/{{id}}
+  body: sparql
+  auth: inherit
+}
+
+body:sparql {
+  SELECT * WHERE { ?s ?p ?o }
+}

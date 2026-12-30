@@ -1,0 +1,19 @@
+info:
+  name: "true"
+  type: http
+  seq: 2
+
+http:
+  method: PUT
+  url: http://x/{{id}}
+  body:
+    type: xml
+    data: <a b="c">d</a>
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

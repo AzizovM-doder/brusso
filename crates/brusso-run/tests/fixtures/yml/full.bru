@@ -1,0 +1,106 @@
+meta {
+  name: Create user
+  type: http
+  seq: 3
+  tags: [
+    smoke
+  ]
+}
+
+post {
+  url: {{baseUrl}}/users/:id?x=1&y=
+  body: multipartForm
+  auth: oauth2
+}
+
+params:query {
+  x: 1
+  ~y: two words
+}
+
+params:path {
+  id: 42
+}
+
+headers {
+  content-type: application/json
+  ~x-off: a: b # c
+  x-empty: 
+  x-bool: true
+}
+
+body:json {
+  {
+    "a": "{{v}}",
+    "b": [1, 2]
+  }
+}
+
+body:multipart-form {
+  field: hello
+  file: @file(a.png|b.png) @contentType(image/png)
+}
+
+body:form-urlencoded {
+  a: 1
+}
+
+auth:oauth2 {
+  grant_type: password
+  access_token_url: http://x/token
+  username: u
+  password: p
+  client_id: id
+  client_secret: s
+  scope: read
+  credentials_placement: basic_auth_header
+  credentials_id: credentials
+  token_placement: header
+  token_header_prefix: Bearer
+  auto_fetch_token: true
+}
+
+vars:pre-request {
+  a: 1
+  ~@local: two
+}
+
+vars:post-response {
+  token: res.body.token
+  @t2: res.body.t2
+}
+
+assert {
+  res.status: eq 200
+  res.body.name: isString
+  ~res.body.x: contains a b
+}
+
+script:pre-request {
+  bru.setVar("x", 1);
+
+  console.log("hi: #");
+}
+
+script:post-response {
+  const a = 1;
+}
+
+tests {
+  test("ok", function() {
+    expect(res.status).to.equal(200);
+  });
+}
+
+settings {
+  encodeUrl: false
+  timeout: 5000
+  followRedirects: false
+  maxRedirects: 2
+}
+
+docs {
+  # Title
+
+  - item: yes
+}

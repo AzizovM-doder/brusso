@@ -1,0 +1,123 @@
+info:
+  name: Create user
+  type: http
+  seq: 3
+  tags:
+    - smoke
+
+http:
+  method: POST
+  url: "{{baseUrl}}/users/:id?x=1&y="
+  headers:
+    - name: content-type
+      value: application/json
+    - name: x-off
+      value: "a: b # c"
+      disabled: true
+    - name: x-empty
+      value: ""
+    - name: x-bool
+      value: "true"
+  params:
+    - name: x
+      value: "1"
+      type: query
+    - name: y
+      value: two words
+      type: query
+      disabled: true
+    - name: id
+      value: "42"
+      type: path
+  body:
+    type: multipart-form
+    data:
+      - name: field
+        type: text
+        value: hello
+      - name: file
+        type: file
+        value:
+          - a.png
+          - b.png
+        contentType: image/png
+  auth:
+    type: oauth2
+    flow: resource_owner_password_credentials
+    accessTokenUrl: http://x/token
+    credentials:
+      clientId: id
+      clientSecret: s
+      placement: basic_auth_header
+    resourceOwner:
+      username: u
+      password: p
+    scope: read
+    tokenConfig:
+      id: credentials
+      placement:
+        header: Bearer
+      source: access_token
+    settings:
+      autoFetchToken: true
+      autoRefreshToken: false
+
+runtime:
+  variables:
+    - name: a
+      value: "1"
+    - name: local
+      value: two
+      disabled: true
+  scripts:
+    - type: before-request
+      code: |-
+        bru.setVar("x", 1);
+
+        console.log("hi: #");
+    - type: after-response
+      code: const a = 1;
+    - type: tests
+      code: |-
+        test("ok", function() {
+          expect(res.status).to.equal(200);
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.name
+      operator: isString
+    - expression: res.body.x
+      operator: contains
+      value: a b
+      disabled: true
+  actions:
+    - type: set-variable
+      phase: after-response
+      selector:
+        expression: res.body.token
+        method: jsonq
+      variable:
+        name: token
+        scope: runtime
+    - type: set-variable
+      phase: after-response
+      selector:
+        expression: res.body.t2
+        method: jsonq
+      variable:
+        name: t2
+        scope: request
+
+settings:
+  encodeUrl: false
+  timeout: 5000
+  followRedirects: false
+  maxRedirects: 2
+  forwardAuthorizationHeader: true
+
+docs: |-
+  # Title
+
+  - item: yes

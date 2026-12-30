@@ -1,0 +1,25 @@
+info:
+  name: "true"
+  type: http
+  seq: 2
+
+http:
+  method: PUT
+  url: http://x/{{id}}
+  body:
+    type: file
+    data:
+      - filePath: a.bin
+        contentType: application/octet-stream
+        selected: true
+      - filePath: b.txt
+        contentType: text/plain
+        selected: false
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

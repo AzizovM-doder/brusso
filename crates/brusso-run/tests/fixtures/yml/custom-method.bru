@@ -1,0 +1,20 @@
+meta {
+  name: "weird": #1
+  type: http
+  seq: 1
+}
+
+http {
+  method: PURGE
+  url: http://x
+  body: none
+  auth: none
+}
+
+headers {
+  x-quote: say "hi"
+  x-yaml: [1, 2]
+  x-null: null
+  x-uni: Тоҷикӣ ✓
+  x-tab: a	b
+}

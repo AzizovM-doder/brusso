@@ -1,0 +1,33 @@
+info:
+  name: a
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: http://x
+  auth:
+    type: oauth1
+    consumerKey: ck
+    consumerSecret: cs
+    accessToken: at
+    accessTokenSecret: ats
+    callbackUrl: cb
+    verifier: vf
+    signatureMethod: HMAC-SHA1
+    privateKey:
+      type: file
+      value: pk
+    timestamp: "1"
+    nonce: n
+    version: "1.0"
+    realm: rl
+    placement: header
+    includeBodyHash: true
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

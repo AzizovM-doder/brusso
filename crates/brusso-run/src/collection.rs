@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 use brusso_bru::Environment;
 
+use crate::format::Format;
+use crate::yml;
+
 /// Folders nested deeper than this are not read.
 const MAX_DEPTH: usize = 32;
 /// Larger files are listed with an error instead of being parsed.
@@ -13,14 +16,16 @@ const MAX_FILE_SIZE: u64 = 5 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct Collection {
     pub root: PathBuf,
-    /// `name` in `bruno.json`, otherwise the folder name.
+    /// `name` in `bruno.json` or `opencollection.yml`, otherwise the folder
+    /// name.
     pub name: String,
+    pub format: Format,
     pub items: Vec<Item>,
-    /// `environments/*.bru`, by name.
+    /// `environments/*.bru` or `*.yml`, by name.
     pub environments: Vec<EnvironmentFile>,
 }
 
-/// What `bruno.json` says about how requests run.
+/// What `bruno.json` or `opencollection.yml` says about how requests run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Manifest {
     pub name: Option<String>,
@@ -28,8 +33,17 @@ pub struct Manifest {
     pub sequential_scripts: bool,
 }
 
-/// Reads `bruno.json`; a missing or broken file gives the defaults.
+/// Reads `bruno.json` or `opencollection.yml`; a missing or broken file gives
+/// the defaults.
 pub fn manifest(root: &Path) -> Manifest {
+    if Format::of_collection(root) == Format::Yml {
+        let text = std::fs::read_to_string(root.join("opencollection.yml")).unwrap_or_default();
+        let (name, sequential_scripts) = yml::manifest(&text);
+        return Manifest {
+            name: name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()),
+            sequential_scripts,
+        };
+    }
     let Ok(text) = std::fs::read_to_string(root.join("bruno.json")) else {
         return Manifest::default();
     };
@@ -90,7 +104,7 @@ pub enum Item {
 pub struct Folder {
     pub name: String,
     pub path: PathBuf,
-    /// `meta.seq` of `folder.bru`.
+    /// `meta.seq` of `folder.bru` or `folder.yml`.
     pub seq: Option<u32>,
     pub items: Vec<Item>,
 }
@@ -130,12 +144,14 @@ pub enum RowKind {
 impl Collection {
     pub fn open(root: &Path) -> std::io::Result<Self> {
         let root = root.canonicalize()?;
-        let items = read_folder(&root, 0)?;
+        let format = Format::of_collection(&root);
+        let items = read_folder(&root, 0, format)?;
         let name = manifest(&root).name.unwrap_or_else(|| file_name(&root));
-        let environments = read_environments(&root.join("environments"));
+        let environments = read_environments(&root.join("environments"), format);
         Ok(Collection {
             root,
             name,
+            format,
             items,
             environments,
         })
@@ -178,7 +194,7 @@ fn push_rows(items: &[Item], depth: usize, collapsed: &HashSet<PathBuf>, rows: &
 }
 
 /// Folders first, then requests; each by `seq`, then by name.
-fn read_folder(path: &Path, depth: usize) -> std::io::Result<Vec<Item>> {
+fn read_folder(path: &Path, depth: usize, format: Format) -> std::io::Result<Vec<Item>> {
     let mut folders = Vec::new();
     let mut requests = Vec::new();
     for entry in std::fs::read_dir(path)? {
@@ -194,13 +210,16 @@ fn read_folder(path: &Path, depth: usize) -> std::io::Result<Vec<Item>> {
                 || name == "node_modules"
                 || (depth == 0 && name == "environments");
             if !skipped && depth < MAX_DEPTH {
-                folders.push(read_subfolder(path, name, depth + 1));
+                folders.push(read_subfolder(path, name, depth + 1, format));
             }
         } else if kind.is_file()
-            && path.extension().is_some_and(|e| e == "bru")
-            && name != "folder.bru"
-            && name != "collection.bru"
+            && path.extension().is_some_and(|e| e == format.extension())
+            && name != format.folder_file()
+            && !(name == format.collection_file() && depth == 0)
         {
+            if format == Format::Yml && !is_request_file(&path) {
+                continue;
+            }
             requests.push(read_request(path));
         }
     }
@@ -213,14 +232,23 @@ fn read_folder(path: &Path, depth: usize) -> std::io::Result<Vec<Item>> {
         .collect())
 }
 
-fn read_subfolder(path: PathBuf, file_name: String, depth: usize) -> Folder {
-    let settings = read_document(&path.join("folder.bru")).ok();
+/// A collection may hold YAML that is not a request, such as a CI file. A
+/// file that cannot be read is listed, so that its error shows.
+fn is_request_file(path: &Path) -> bool {
+    match read_document(path) {
+        Ok(doc) => doc.block("meta").is_some(),
+        Err(_) => true,
+    }
+}
+
+fn read_subfolder(path: PathBuf, file_name: String, depth: usize, format: Format) -> Folder {
+    let settings = read_document(&path.join(format.folder_file())).ok();
     let meta = |key: &str| settings.as_ref().and_then(|d| d.get("meta", key));
     Folder {
         name: meta("name").map(str::to_string).unwrap_or(file_name),
         seq: meta("seq").and_then(|s| s.parse().ok()),
         // An unreadable folder stays visible, but empty.
-        items: read_folder(&path, depth).unwrap_or_default(),
+        items: read_folder(&path, depth, format).unwrap_or_default(),
         path,
     }
 }
@@ -248,7 +276,7 @@ fn read_request(path: PathBuf) -> RequestEntry {
     }
 }
 
-/// Reads and parses one `.bru` file; the error is ready to show.
+/// Reads and parses one `.bru` or `.yml` file; the error is ready to show.
 pub fn read_document(path: &Path) -> Result<brusso_bru::Document, String> {
     read_source(path).map(|(_, document)| document)
 }
@@ -263,18 +291,26 @@ pub fn read_source(path: &Path) -> Result<(String, brusso_bru::Document), String
         return Err("the file is larger than 5 MB".to_string());
     }
     let source = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let document = brusso_bru::parse(&source).map_err(|e| e.to_string())?;
+    let document = parse(path, &source)?;
     Ok((source, document))
 }
 
-fn read_environments(path: &Path) -> Vec<EnvironmentFile> {
+/// Parses the text of `path` by its format.
+pub(crate) fn parse(path: &Path, source: &str) -> Result<brusso_bru::Document, String> {
+    match Format::of_file(path) {
+        Format::Bru => brusso_bru::parse(source).map_err(|e| e.to_string()),
+        Format::Yml => yml::read(source),
+    }
+}
+
+fn read_environments(path: &Path, format: Format) -> Vec<EnvironmentFile> {
     let Ok(entries) = std::fs::read_dir(path) else {
         return Vec::new();
     };
     let mut environments: Vec<EnvironmentFile> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e == "bru"))
+        .filter(|path| path.extension().is_some_and(|e| e == format.extension()))
         .filter_map(|path| {
             let document = read_document(&path).ok()?;
             Some(EnvironmentFile {

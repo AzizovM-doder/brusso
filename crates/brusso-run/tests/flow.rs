@@ -453,11 +453,34 @@ async fn run_request_and_send_request_from_a_script() {
 
 #[test]
 fn files_are_created_renamed_copied_and_deleted() {
-    let folder = Folder::new("edit");
+    let folder = Folder::new("edit-yml");
     let root = edit::new_collection(&folder.0, "My API").unwrap();
-    let users = edit::new_folder(&root, "Users").unwrap();
+    assert!(root.join("opencollection.yml").is_file());
+    edit_files(&folder, &root, "yml");
+    let text = std::fs::read_to_string(root.join("environments/dev.yml")).unwrap();
+    assert_eq!(
+        text,
+        "name: dev\nvariables:\n  - name: a\n    value: \"2\"\n  - secret: true\n    name: key\n"
+    );
+}
+
+#[test]
+fn files_of_a_bru_collection_stay_bru() {
+    let folder = Folder::new("edit-bru");
+    folder.file(
+        "My API/bruno.json",
+        "{\"version\": \"1\", \"name\": \"My API\", \"type\": \"collection\"}",
+    );
+    let root = folder.0.join("My API");
+    edit_files(&folder, &root, "bru");
+    let text = std::fs::read_to_string(root.join("environments/dev.bru")).unwrap();
+    assert_eq!(text, "vars {\n  a: 2\n}\n\nvars:secret [\n  key\n]\n");
+}
+
+fn edit_files(folder: &Folder, root: &std::path::Path, extension: &str) {
+    let users = edit::new_folder(root, "Users").unwrap();
     let request = edit::new_request(&users, "Get: all").unwrap();
-    assert!(request.ends_with("Users/Get- all.bru"));
+    assert!(request.ends_with(format!("Users/Get- all.{extension}")));
     assert!(edit::new_request(&users, "Get: all").is_err());
     assert!(edit::new_request(&users, "folder").is_err());
     assert!(edit::new_request(&users, "..").is_err());
@@ -467,22 +490,85 @@ fn files_are_created_renamed_copied_and_deleted() {
     assert_eq!(document.name(), Some("List copy"));
     assert_eq!(document.get("meta", "seq"), Some("2"));
     let users = edit::rename(&users, "People").unwrap();
-    let collection = Collection::open(&root).unwrap();
+
+    let spec = brusso_run::curl::parse(
+        "curl -X POST https://x.test/a?b=1 -u me:pass -H 'X-A: yes' -F name=Ali -F file=@a.png",
+    )
+    .unwrap();
+    let imported = edit::new_request_from(root, "Imported", &spec, false).unwrap();
+    let document = read_document(&imported).unwrap();
+    assert_eq!(document.method().as_deref(), Some("POST"));
+    assert_eq!(document.body_mode(), "multipartForm");
+    assert_eq!(document.multipart_fields().len(), 2);
+    assert_eq!(document.auth_mode(), "basic");
+    assert_eq!(document.get("auth:basic", "password"), Some("pass"));
+    let spec =
+        brusso_run::curl::parse("curl https://x.test/graphql -d '{\"query\":\"{a}\"}'").unwrap();
+    edit::new_request_from(root, "Graph", &spec, true).unwrap();
+
+    let settings = edit::settings_file(&users, false).unwrap();
+    assert!(settings.ends_with(format!("folder.{extension}")));
+    assert!(edit::settings_file(root, true).unwrap().is_file());
+
+    let collection = Collection::open(root).unwrap();
     assert_eq!(collection.name, "My API");
-    assert_eq!(requests_in(&collection.items, None).len(), 2);
+    assert_eq!(requests_in(&collection.items, None).len(), 4);
 
     let variable = |name: &str, value: &str| brusso_bru::KeyValue {
         name: name.into(),
         value: value.into(),
         enabled: true,
     };
-    edit::save_environment(&root, "dev", &[variable("a", "1")], &[variable("key", "")]).unwrap();
-    edit::save_environment(&root, "dev", &[variable("a", "2")], &[variable("key", "")]).unwrap();
-    let text = std::fs::read_to_string(root.join("environments/dev.bru")).unwrap();
-    assert_eq!(text, "vars {\n  a: 2\n}\n\nvars:secret [\n  key\n]\n");
+    edit::save_environment(root, "dev", &[variable("a", "1")], &[variable("key", "")]).unwrap();
+    edit::save_environment(root, "dev", &[variable("a", "2")], &[variable("key", "")]).unwrap();
+    let collection = Collection::open(root).unwrap();
+    assert_eq!(collection.environments.len(), 1);
+    assert_eq!(
+        collection.environments[0].environment.variables[0].value,
+        "2"
+    );
+    assert_eq!(
+        collection.environments[0].environment.secrets[0].name,
+        "key"
+    );
 
-    assert!(edit::delete(&root, &root).is_err());
-    assert!(edit::delete(&root, &folder.0).is_err());
-    edit::delete(&root, &users).unwrap();
+    assert!(edit::delete(root, root).is_err());
+    assert!(edit::delete(root, &folder.0).is_err());
+    edit::delete(root, &users).unwrap();
     assert!(!users.exists());
+}
+
+/// Settings of the collection and of folders reach a YAML request, and a
+/// script can run another request of the collection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yaml_collection_runs_with_inherited_settings() {
+    let (server, log) = serve();
+    let folder = Folder::new("yml-run");
+    folder.file(
+        "opencollection.yml",
+        &format!(
+            "opencollection: 1.0.0\ninfo:\n  name: y\nrequest:\n  headers:\n    - name: x-root\n      value: r\n  auth:\n    type: bearer\n    token: \"{{{{t}}}}\"\n  variables:\n    - name: t\n      value: abc\n    - name: host\n      value: {server}\n"
+        ),
+    );
+    folder.file(
+        "api/folder.yml",
+        "info:\n  name: api\n  type: folder\nrequest:\n  headers:\n    - name: x-folder\n      value: f\n",
+    );
+    folder.file(
+        "api/login.yml",
+        "info:\n  name: login\n  type: http\nhttp:\n  method: GET\n  url: \"{{host}}/echo?login=1\"\n",
+    );
+    let main = folder.file(
+        "api/main.yml",
+        "info:\n  name: main\n  type: http\nhttp:\n  method: GET\n  url: \"{{host}}/echo\"\n  auth: inherit\nruntime:\n  scripts:\n    - type: before-request\n      code: |-\n        const a = await bru.runRequest(\"api/login\");\n        req.setHeader(\"x-got\", a.data.name);\n",
+    );
+    let outcome = run(&context(&folder.0), &main).await;
+    assert_eq!(outcome.error, None, "{:?}", outcome.script_errors);
+    let log = log.lock().unwrap();
+    assert_eq!(log.len(), 2);
+    let sent = &log[1];
+    assert_eq!(sent.header("x-root"), "r");
+    assert_eq!(sent.header("x-folder"), "f");
+    assert_eq!(sent.header("authorization"), "Bearer abc");
+    assert_eq!(sent.header("x-got"), "Ali");
 }

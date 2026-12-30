@@ -1,0 +1,16 @@
+meta {
+  name: true
+  type: http
+  seq: 2
+}
+
+put {
+  url: http://x/{{id}}
+  body: formUrlEncoded
+  auth: inherit
+}
+
+body:form-urlencoded {
+  a: 1
+  ~b: two words
+}

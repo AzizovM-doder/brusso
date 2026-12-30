@@ -1,0 +1,16 @@
+meta {
+  name: true
+  type: http
+  seq: 2
+}
+
+put {
+  url: http://x/{{id}}
+  body: text
+  auth: inherit
+}
+
+body:text {
+  hello
+    indented
+}
