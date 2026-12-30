@@ -5,9 +5,11 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use brusso_bru::{parse, Block, Content, Document, Entry, Item, KeyValue, ListItem, Node};
+use brusso_bru::{MultipartField, PartValue};
 
 use crate::collection::read_source;
-use crate::draft;
+use crate::curl::{Body, Curl};
+use crate::draft::{self, MultipartRow};
 use crate::save;
 
 /// A file or folder name made from what the user typed.
@@ -105,6 +107,104 @@ pub fn new_request(folder: &Path, name: &str) -> io::Result<PathBuf> {
     ])?;
     create(&file, &text)?;
     Ok(file)
+}
+
+/// Creates a request that sends what `spec` describes and returns its file.
+pub fn new_request_from(
+    folder: &Path,
+    name: &str,
+    spec: &Curl,
+    graphql: bool,
+) -> io::Result<PathBuf> {
+    let file = new_request(folder, name)?;
+    let written = fill(&file, spec, graphql);
+    if let Err(error) = written {
+        // A half-made request is worse than none.
+        let _ = fs::remove_file(&file);
+        return Err(error);
+    }
+    Ok(file)
+}
+
+fn fill(file: &Path, spec: &Curl, graphql: bool) -> io::Result<()> {
+    let (source, mut doc) = read_source(file).map_err(io::Error::other)?;
+    if graphql {
+        draft::set_field(&mut doc, "meta", "type", "graphql");
+    }
+    if !spec.method.is_empty() {
+        draft::set_method(&mut doc, &spec.method);
+    }
+    draft::set_url(&mut doc, &spec.url);
+
+    let headers: Vec<KeyValue> = spec
+        .headers
+        .iter()
+        .map(|(name, value)| KeyValue {
+            name: name.clone(),
+            value: value.clone(),
+            enabled: true,
+        })
+        .collect();
+    if !headers.is_empty() {
+        draft::set_rows(&mut doc, "headers", &headers);
+    }
+
+    match &spec.body {
+        Body::None if graphql => draft::set_body_mode(&mut doc, "graphql"),
+        Body::None => {}
+        Body::Json(text) | Body::Xml(text) | Body::Text(text) => {
+            let mode = match spec.body {
+                Body::Json(_) => "json",
+                Body::Xml(_) => "xml",
+                _ => "text",
+            };
+            draft::set_body_mode(&mut doc, mode);
+            draft::set_body(&mut doc, mode, text);
+        }
+        Body::Form(rows) => {
+            draft::set_body_mode(&mut doc, "formUrlEncoded");
+            draft::set_rows(&mut doc, "body:form-urlencoded", rows);
+        }
+        Body::Multipart(parts) => {
+            let rows: Vec<MultipartRow> = parts
+                .iter()
+                .map(|part| MultipartRow {
+                    original: None,
+                    field: MultipartField {
+                        name: part.name.clone(),
+                        value: if part.file {
+                            PartValue::Files(vec![part.value.clone()])
+                        } else {
+                            PartValue::Text(part.value.clone())
+                        },
+                        content_type: part.content_type.clone(),
+                        enabled: true,
+                    },
+                })
+                .collect();
+            draft::set_body_mode(&mut doc, "multipartForm");
+            draft::set_multipart(&mut doc, &rows);
+        }
+        Body::File(path) => {
+            let kind = spec
+                .headers
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case("content-type"))
+                .map(|(_, v)| v.as_str())
+                .unwrap_or_default();
+            draft::set_body_mode(&mut doc, "file");
+            draft::set_body_file(&mut doc, path, kind);
+        }
+    }
+
+    if let Some((user, password)) = &spec.basic {
+        draft::set_auth_mode(&mut doc, "basic");
+        draft::set_field(&mut doc, "auth:basic", "username", user);
+        draft::set_field(&mut doc, "auth:basic", "password", password);
+    }
+
+    save::save(file, &doc, &source, false).map_err(io::Error::other)?;
+    Ok(())
 }
 
 pub fn new_folder(parent: &Path, name: &str) -> io::Result<PathBuf> {

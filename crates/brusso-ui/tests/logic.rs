@@ -266,3 +266,15 @@ fn form_data_rows_change_only_what_was_edited() {
     draft::set_multipart(&mut doc, &[]);
     assert!(doc.block("body:multipart-form").is_none());
 }
+
+#[test]
+fn prettify_keeps_variables() {
+    let pretty =
+        brusso_ui::response::pretty_template(r#"{"id":{{id}},"n":"{{name}}","a":[{{x}}]}"#)
+            .unwrap();
+    assert_eq!(
+        pretty,
+        "{\n  \"id\": {{id}},\n  \"n\": \"{{name}}\",\n  \"a\": [\n    {{x}}\n  ]\n}"
+    );
+    assert_eq!(brusso_ui::response::pretty_template("{oops"), None);
+}

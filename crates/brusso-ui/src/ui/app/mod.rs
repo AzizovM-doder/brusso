@@ -1,30 +1,34 @@
-//! The window: top bar, sidebar, the open tabs and the bottom bar.
+//! The window's state and what can be done with it. Drawing is split between
+//! `chrome` (title and status bar), `sidebar` and `main_area`.
+
+mod chrome;
+mod main_area;
+mod sidebar;
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    div, prelude::FluentBuilder as _, px, uniform_list, AnyWindowHandle, App, AppContext as _,
-    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
-    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, ParentElement as _, PathPromptOptions,
+    Subscription, Window,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
     dialog::DialogFooter,
-    h_flex, h_resizable,
-    input::{Input, InputEvent, InputState},
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
-    resizable_panel, v_flex, ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
+    input::{InputEvent, InputState},
+    WindowExt as _,
 };
 
 use super::{
     dialogs,
     environments::{EnvEditor, Saved},
+    new_request,
     request::{FileKind, Reload, RequestPanel},
     run_view::{Open, RunView},
     session::Session,
-    settings, theme, CloseTab, NewRequest, SaveRequest, SendRequest,
+    settings, theme, CloseAllTabs, CloseTab, EditEnvironments, NewRequest, NextTab, Preferences,
+    Prettify, PreviousTab, ReopenTab, SaveAll, SaveRequest, SearchSidebar, SelectTab, SendRequest,
+    ToggleOrientation, ToggleSidebar,
 };
 use crate::collection::{self, Collection, Row, RowKind};
 use brusso_run::edit;
@@ -63,20 +67,26 @@ pub struct BrussoApp {
     environments: Option<Entity<EnvEditor>>,
     runner: Option<Entity<RunView>>,
     message: Option<String>,
+    search_open: bool,
+    /// The collection's own row in the tree is folded.
+    folded: bool,
+    /// Files whose tabs were closed, newest last.
+    closed: Vec<(PathBuf, FileKind)>,
     _subscriptions: Vec<Subscription>,
 }
 
 /// Runs `run` on the window's view. Registered globally, so the shortcuts work
 /// wherever the focus is, or with no focus at all.
-fn on_action<A: gpui::Action>(
+fn on_action<A: gpui::Action + Clone>(
     view: &Entity<BrussoApp>,
     window: AnyWindowHandle,
     cx: &mut App,
-    run: fn(&mut BrussoApp, &mut Window, &mut Context<BrussoApp>),
+    run: fn(&mut BrussoApp, &A, &mut Window, &mut Context<BrussoApp>),
 ) {
     let view = view.downgrade();
-    cx.on_action(move |_: &A, cx| {
+    cx.on_action(move |action: &A, cx| {
         let view = view.clone();
+        let action = action.clone();
         // The window is busy dispatching the keystroke right now.
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
@@ -84,7 +94,7 @@ fn on_action<A: gpui::Action>(
                     return;
                 }
                 if let Some(view) = view.upgrade() {
-                    view.update(cx, |view, cx| run(view, window, cx));
+                    view.update(cx, |view, cx| run(view, &action, window, cx));
                 }
             });
         });
@@ -92,22 +102,91 @@ fn on_action<A: gpui::Action>(
 }
 
 pub fn bind_actions(view: &Entity<BrussoApp>, window: AnyWindowHandle, cx: &mut App) {
-    on_action::<SendRequest>(view, window, cx, |this, window, cx| {
+    on_action::<SendRequest>(view, window, cx, |this, _, window, cx| {
         if let Some(panel) = this.active_panel() {
             panel.update(cx, |panel, cx| panel.send(window, cx));
         }
     });
-    on_action::<SaveRequest>(view, window, cx, |this, _, cx| this.save_active(cx));
-    on_action::<CloseTab>(view, window, cx, |this, window, cx| {
+    on_action::<SaveRequest>(view, window, cx, |this, _, _, cx| this.save_active(cx));
+    on_action::<SaveAll>(view, window, cx, |this, _, _, cx| {
+        if this.save_all(cx) {
+            this.message = None;
+            cx.notify();
+        }
+    });
+    on_action::<CloseTab>(view, window, cx, |this, _, window, cx| {
         if let Some(tab) = this.active.clone() {
             this.close_tab(tab, window, cx);
         }
     });
-    on_action::<NewRequest>(view, window, cx, |this, window, cx| {
-        if let Some(root) = this.root() {
-            this.command(Command::NewRequest, root, window, cx);
+    on_action::<CloseAllTabs>(view, window, cx, |this, _, _, cx| {
+        if !this.unsaved_names(cx).is_empty() {
+            this.message = Some("Save or close the edited tabs first.".to_string());
+            cx.notify();
+            return;
+        }
+        for tab in this.tabs.clone() {
+            this.forget_tab(&tab, cx);
         }
     });
+    on_action::<ReopenTab>(view, window, cx, |this, _, window, cx| {
+        while let Some((path, kind)) = this.closed.pop() {
+            if path.is_file() {
+                this.open_file(path, kind, window, cx);
+                break;
+            }
+        }
+    });
+    on_action::<NextTab>(view, window, cx, |this, _, _, cx| this.step_tab(1, cx));
+    on_action::<PreviousTab>(view, window, cx, |this, _, _, cx| {
+        this.step_tab(this.tabs.len().saturating_sub(1), cx)
+    });
+    on_action::<SelectTab>(view, window, cx, |this, action, _, cx| {
+        // Nine means the last one, as in Bruno and in browsers.
+        let tab = if action.0 == 9 {
+            this.tabs.last()
+        } else {
+            this.tabs.get(action.0.saturating_sub(1))
+        };
+        if let Some(tab) = tab.cloned() {
+            this.show(tab, cx);
+        }
+    });
+    on_action::<NewRequest>(view, window, cx, |this, _, window, cx| {
+        if let Some(root) = this.root() {
+            this.new_request(root, window, cx);
+        }
+    });
+    on_action::<ToggleSidebar>(view, window, cx, |this, _, _, cx| this.toggle_sidebar(cx));
+    on_action::<ToggleOrientation>(view, window, cx, |this, _, _, cx| {
+        this.toggle_orientation(cx)
+    });
+    on_action::<Prettify>(view, window, cx, |this, _, window, cx| {
+        if let Some(panel) = this.active_panel() {
+            panel.update(cx, |panel, cx| panel.prettify(window, cx));
+        }
+    });
+    on_action::<SearchSidebar>(view, window, cx, |this, _, window, cx| {
+        this.search_open = false;
+        this.toggle_search(window, cx);
+    });
+    on_action::<EditEnvironments>(view, window, cx, |this, _, window, cx| {
+        this.open_environments(window, cx)
+    });
+    on_action::<Preferences>(view, window, cx, |this, _, window, cx| {
+        this.open_settings(window, cx)
+    });
+}
+
+/// The close button of the title bar, which does not pass through the
+/// window's own close question.
+fn request_close(view: &Entity<BrussoApp>, window: &mut Window, cx: &mut App) {
+    let unsaved = view.read(cx).unsaved_names(cx);
+    if unsaved.is_empty() {
+        window.remove_window();
+    } else if !window.has_active_dialog(cx) {
+        ask_before_closing(view.clone(), unsaved, window, cx);
+    }
 }
 
 /// Closing the window with edits that are not on disk asks first.
@@ -202,6 +281,9 @@ impl BrussoApp {
             environments: None,
             runner: None,
             message,
+            search_open: false,
+            folded: false,
+            closed: Vec::new(),
             _subscriptions: subscriptions,
         };
         // Without an argument the last collection comes back.
@@ -305,6 +387,8 @@ impl BrussoApp {
                 self.environments = None;
                 self.runner = None;
                 self.collapsed.clear();
+                self.folded = false;
+                self.closed.clear();
                 self.message = None;
                 self.refresh_rows(cx);
             }
@@ -414,6 +498,20 @@ impl BrussoApp {
             session.env_name = environment.as_ref().map(|e| e.name.clone());
             session.environment = environment.map(|e| e.environment);
         });
+        cx.notify();
+    }
+
+    fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        let Some(collection) = &self.collection else {
+            return;
+        };
+        self.collapsed = collection
+            .rows(&HashSet::new())
+            .into_iter()
+            .filter(|row| matches!(row.kind, RowKind::Folder { .. }))
+            .map(|row| row.path)
+            .collect();
+        self.refresh_rows(cx);
         cx.notify();
     }
 
@@ -566,7 +664,9 @@ impl BrussoApp {
         self.tabs.remove(at);
         match tab {
             TabKey::File(path) => {
-                self.panels.remove(path);
+                if let Some(panel) = self.panels.remove(path) {
+                    self.closed.push((path.clone(), panel.read(cx).kind()));
+                }
             }
             TabKey::Environments => self.environments = None,
             TabKey::Runner => self.runner = None,
@@ -644,31 +744,19 @@ impl BrussoApp {
         let Some(root) = self.root() else { return };
         let this = cx.entity();
         match command {
-            Command::NewRequest | Command::NewFolder => {
-                let request = matches!(command, Command::NewRequest);
+            Command::NewRequest => self.new_request(path, window, cx),
+            Command::NewFolder => {
                 dialogs::prompt(
-                    if request { "New request" } else { "New folder" },
+                    "New folder",
                     String::new(),
                     "Create",
                     window,
                     cx,
-                    move |name, window, cx| {
+                    move |name, _, cx| {
                         this.update(cx, |this, cx| {
                             this.collapsed.remove(&path);
-                            let created = if request {
-                                edit::new_request(&path, &name)
-                            } else {
-                                edit::new_folder(&path, &name)
-                            };
-                            match created {
-                                Ok(file) => {
-                                    this.report(Ok(()), cx);
-                                    if request {
-                                        this.open_file(file, FileKind::Request, window, cx);
-                                    }
-                                }
-                                Err(error) => this.report(Err(error), cx),
-                            }
+                            let created = edit::new_folder(&path, &name).map(|_| ());
+                            this.report(created, cx);
                         })
                     },
                 );
@@ -771,6 +859,84 @@ impl BrussoApp {
         }
     }
 
+    fn new_request(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        new_request::open(folder.clone(), window, cx, move |file, note, window, cx| {
+            this.update(cx, |this, cx| {
+                this.collapsed.remove(&folder);
+                this.folded = false;
+                this.report(Ok(()), cx);
+                this.open_file(file, FileKind::Request, window, cx);
+                if note.is_some() {
+                    this.message = note;
+                    cx.notify();
+                }
+            })
+        });
+    }
+
+    fn step_tab(&mut self, by: usize, cx: &mut Context<Self>) {
+        let at = self
+            .active
+            .as_ref()
+            .and_then(|active| self.tabs.iter().position(|t| t == active));
+        if let Some(at) = at {
+            let next = self.tabs[(at + by) % self.tabs.len()].clone();
+            self.show(next, cx);
+        }
+    }
+
+    fn change_settings(
+        &mut self,
+        change: impl FnOnce(&mut brusso_run::config::Settings),
+        cx: &mut Context<Self>,
+    ) {
+        self.session.update(cx, |session, _| {
+            change(&mut session.settings);
+            let _ = session.store.save_settings(&session.settings);
+        });
+        cx.notify();
+        // The panels read the layout from the settings.
+        for panel in self.panels.values() {
+            panel.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.change_settings(|s| s.sidebar_hidden = !s.sidebar_hidden, cx);
+    }
+
+    fn toggle_orientation(&mut self, cx: &mut Context<Self>) {
+        self.change_settings(|s| s.vertical = !s.vertical, cx);
+    }
+
+    fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = !self.search_open;
+        if self.search_open {
+            if self.session.read(cx).settings.sidebar_hidden {
+                self.toggle_sidebar(cx);
+            }
+            self.search
+                .update(cx, |search, cx| search.focus(window, cx));
+        } else {
+            // A hidden filter must not keep hiding requests.
+            self.search
+                .update(cx, |search, cx| search.set_value("", window, cx));
+            self.refresh_rows(cx);
+        }
+        cx.notify();
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        settings::open(self.session.clone(), window, cx, move |problem, cx| {
+            view.update(cx, |this, cx| {
+                this.message = Some(problem);
+                cx.notify();
+            })
+        });
+    }
+
     fn set_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.session.update(cx, |session, _| {
             session.settings.dark = dark;
@@ -778,479 +944,5 @@ impl BrussoApp {
         });
         theme::apply(dark, cx);
         cx.notify();
-    }
-
-    fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.entity();
-        let name = self
-            .collection
-            .as_ref()
-            .map_or("No collection".to_string(), |c| c.name.clone());
-        let recent = self.session.read(cx).settings.recent.clone();
-        let current = self.root();
-        let collection_menu = Button::new("collection")
-            .ghost()
-            .dropdown_caret(true)
-            .icon(IconName::FolderOpen)
-            .label(name)
-            .dropdown_menu(move |mut menu, _, _| {
-                for path in &recent {
-                    let this = this.clone();
-                    let folder = path.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(path.display().to_string())
-                            .checked(current.as_ref() == Some(path))
-                            .on_click(move |_, _, cx| {
-                                this.update(cx, |this, cx| this.open_collection(folder.clone(), cx))
-                            }),
-                    );
-                }
-                let open = this.clone();
-                let new = this.clone();
-                menu.item(
-                    PopupMenuItem::new("Open folder…").on_click(move |_, window, cx| {
-                        open.update(cx, |this, cx| this.pick_folder(window, cx))
-                    }),
-                )
-                .item(
-                    PopupMenuItem::new("New collection…").on_click(move |_, window, cx| {
-                        new.update(cx, |this, cx| this.new_collection(window, cx))
-                    }),
-                )
-            });
-
-        let this = cx.entity();
-        let selected = self.session.read(cx).env_name.clone();
-        let environments: Vec<String> = self
-            .collection
-            .iter()
-            .flat_map(|c| c.environments.iter().map(|e| e.name.clone()))
-            .collect();
-        let label = selected
-            .clone()
-            .unwrap_or_else(|| "No Environment".to_string());
-        let environment_menu = Button::new("environment")
-            .outline()
-            .small()
-            .dropdown_caret(true)
-            .label(label)
-            .dropdown_menu(move |mut menu, _, _| {
-                let choices = std::iter::once((None, None)).chain(
-                    environments
-                        .iter()
-                        .enumerate()
-                        .map(|(i, name)| (Some(i), Some(name.clone()))),
-                );
-                for (index, name) in choices {
-                    let this = this.clone();
-                    let checked = selected == name;
-                    menu = menu.item(
-                        PopupMenuItem::new(name.unwrap_or_else(|| "No Environment".into()))
-                            .checked(checked)
-                            .on_click(move |_, _, cx| {
-                                this.update(cx, |this, cx| this.select_environment(index, cx))
-                            }),
-                    );
-                }
-                let this = this.clone();
-                menu.item(
-                    PopupMenuItem::new("Configure…").on_click(move |_, window, cx| {
-                        this.update(cx, |this, cx| this.open_environments(window, cx))
-                    }),
-                )
-            });
-
-        h_flex()
-            .h(px(44.))
-            .flex_shrink_0()
-            .px_2()
-            .justify_between()
-            .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(collection_menu)
-            .child(
-                h_flex().gap_2().child(environment_menu).child(
-                    Button::new("runner")
-                        .outline()
-                        .small()
-                        .icon(IconName::Play)
-                        .label("Runner")
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.open_runner(None, window, cx)),
-                        ),
-                ),
-            )
-    }
-
-    fn tree_menu(
-        view: Entity<Self>,
-        path: PathBuf,
-        folder: bool,
-        mut menu: PopupMenu,
-    ) -> PopupMenu {
-        let entries: &[(&str, Command)] = if folder {
-            &[
-                ("New request", Command::NewRequest),
-                ("New folder", Command::NewFolder),
-                ("Run folder", Command::Run),
-                ("Folder settings", Command::Settings),
-                ("Rename", Command::Rename),
-                ("Delete", Command::Delete),
-            ]
-        } else {
-            &[
-                ("Send", Command::Run),
-                ("Rename", Command::Rename),
-                ("Duplicate", Command::Duplicate),
-                ("Delete", Command::Delete),
-            ]
-        };
-        for &(label, command) in entries {
-            let view = view.clone();
-            let path = path.clone();
-            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    this.command(command, path.clone(), window, cx)
-                })
-            }));
-        }
-        menu
-    }
-
-    fn tree_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let dark = cx.theme().is_dark();
-        let hover = cx.theme().list_hover;
-        let selected = cx.theme().list_active;
-        let muted = cx.theme().muted_foreground;
-        let view = cx.entity();
-        let active_file = match &self.active {
-            Some(TabKey::File(path)) => Some(path),
-            _ => None,
-        };
-        range
-            .filter_map(|index| {
-                let row = self.rows.get(index)?;
-                let active = active_file == Some(&row.path);
-                let panel = self.panels.get(&row.path).map(|p| p.read(cx));
-                let edited = panel.is_some_and(|p| p.is_edited());
-                let folder = matches!(row.kind, RowKind::Folder { .. });
-
-                let lead = match &row.kind {
-                    RowKind::Folder { open } => div().w(px(14.)).child(if *open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    }),
-                    RowKind::Request { method, broken } => {
-                        // An edited method shows before it is saved.
-                        let method = panel.and_then(|p| p.method()).or(method.clone());
-                        badge(method.as_deref(), *broken, dark).w(px(44.))
-                    }
-                };
-
-                let (view, path) = (view.clone(), row.path.clone());
-                Some(
-                    h_flex()
-                        .id(index)
-                        .w_full()
-                        .h(px(28.))
-                        .pl(px(8. + 14. * row.depth.min(12) as f32))
-                        .pr_2()
-                        .gap_1()
-                        .items_center()
-                        .cursor_pointer()
-                        .when(active, |this| this.bg(selected))
-                        .when(!active, |this| this.hover(move |s| s.bg(hover)))
-                        .child(lead.flex_shrink_0())
-                        .child(div().flex_1().min_w_0().truncate().child(row.name.clone()))
-                        .when(edited, |this| {
-                            this.child(div().text_color(muted).child("•"))
-                        })
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.click_row(index, window, cx)
-                            }),
-                        )
-                        .context_menu(move |menu, _, _| {
-                            Self::tree_menu(view.clone(), path.clone(), folder, menu)
-                        })
-                        .into_any_element(),
-                )
-            })
-            .collect()
-    }
-
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.entity();
-        let muted = cx.theme().muted_foreground;
-        let action = |id: &'static str,
-                      icon: IconName,
-                      tip: &'static str,
-                      command: Command,
-                      cx: &mut Context<Self>| {
-            Button::new(id)
-                .ghost()
-                .xsmall()
-                .icon(icon)
-                .tooltip(tip)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(root) = this.root() {
-                        this.command(command, root, window, cx);
-                    }
-                }))
-        };
-        let header = self.collection.as_ref().map(|collection| {
-            h_flex()
-                .px_2()
-                .gap_1()
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(muted)
-                        .child(collection.name.to_uppercase()),
-                )
-                .child(action(
-                    "add-request",
-                    IconName::Plus,
-                    "New request (Ctrl+N)",
-                    Command::NewRequest,
-                    cx,
-                ))
-                .child(action(
-                    "add-folder",
-                    IconName::Folder,
-                    "New folder",
-                    Command::NewFolder,
-                    cx,
-                ))
-                .child(action(
-                    "collection-settings",
-                    IconName::Settings2,
-                    "Collection settings",
-                    Command::Settings,
-                    cx,
-                ))
-        });
-        v_flex()
-            .size_full()
-            .bg(cx.theme().sidebar)
-            .py_1()
-            .gap_1()
-            .when(self.collection.is_some(), |this| {
-                this.child(div().px_2().child(Input::new(&self.search).small()))
-            })
-            .children(header)
-            .child(
-                uniform_list("tree", self.rows.len(), move |range, _, cx| {
-                    this.update(cx, |this, cx| this.tree_rows(range, cx))
-                })
-                .flex_1(),
-            )
-    }
-
-    fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let dark = cx.theme().is_dark();
-        let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
-        let accent = cx.theme().primary;
-        let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
-            let active = self.active.as_ref() == Some(tab);
-            let (method, name, edited) = match tab {
-                TabKey::File(path) => match self.panels.get(path) {
-                    Some(panel) => {
-                        let panel = panel.read(cx);
-                        let method = (panel.kind() == FileKind::Request)
-                            .then(|| panel.method())
-                            .flatten();
-                        (method, panel.name(), panel.is_edited())
-                    }
-                    None => (None, String::new(), false),
-                },
-                TabKey::Environments => (
-                    None,
-                    "Environments".to_string(),
-                    self.environments
-                        .as_ref()
-                        .is_some_and(|e| e.read(cx).is_edited()),
-                ),
-                TabKey::Runner => (None, "Runner".to_string(), false),
-            };
-            let (open, close) = (tab.clone(), tab.clone());
-            h_flex()
-                .id(("tab", index))
-                .h_full()
-                .flex_shrink_0()
-                .max_w(px(220.))
-                .pl_3()
-                .pr_1()
-                .gap_2()
-                .items_center()
-                .cursor_pointer()
-                .border_r_1()
-                .border_color(border)
-                .border_b_2()
-                .when(active, |this| this.bg(accent.opacity(0.14)))
-                .when(!active, |this| this.text_color(muted))
-                .children(method.map(|m| badge(Some(&m), false, dark)))
-                .child(div().min_w_0().truncate().child(name))
-                .when(edited, |this| this.child("•"))
-                .child(
-                    Button::new(("close-tab", index))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Close)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.close_tab(close.clone(), window, cx)
-                        })),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.show(open.clone(), cx)))
-        });
-        h_flex()
-            .id("tabs")
-            .h(px(32.))
-            .flex_shrink_0()
-            .overflow_x_scroll()
-            .border_b_1()
-            .border_color(border)
-            .children(tabs.collect::<Vec<_>>())
-    }
-
-    fn main_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let content = match &self.active {
-            Some(TabKey::File(path)) => self.panels.get(path).map(|p| p.clone().into_any_element()),
-            Some(TabKey::Environments) => self
-                .environments
-                .as_ref()
-                .map(|e| e.clone().into_any_element()),
-            Some(TabKey::Runner) => self.runner.as_ref().map(|r| r.clone().into_any_element()),
-            None => None,
-        };
-        v_flex()
-            .size_full()
-            .when(!self.tabs.is_empty(), |this| this.child(self.tab_bar(cx)))
-            .map(|this| match content {
-                Some(content) => this.child(div().flex_1().min_h_0().child(content)),
-                None => {
-                    let empty = if self.collection.is_none() {
-                        "Open a Bruno collection folder to begin."
-                    } else {
-                        "Choose a request in the sidebar."
-                    };
-                    this.items_center()
-                        .justify_center()
-                        .gap_3()
-                        .child(div().text_color(muted).child(empty))
-                        .when(self.collection.is_none(), |this| {
-                            this.child(
-                                Button::new("open")
-                                    .primary()
-                                    .label("Open folder…")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.pick_folder(window, cx)
-                                    })),
-                            )
-                            .child(
-                                Button::new("new-collection")
-                                    .outline()
-                                    .label("New collection…")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.new_collection(window, cx)
-                                    })),
-                            )
-                        })
-                }
-            })
-    }
-
-    fn bottom_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let dark = cx.theme().is_dark();
-        h_flex()
-            .h(px(30.))
-            .flex_shrink_0()
-            .px_2()
-            .gap_2()
-            .items_center()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(
-                Button::new("theme")
-                    .ghost()
-                    .xsmall()
-                    .icon(if dark { IconName::Sun } else { IconName::Moon })
-                    .label(if dark { "Light" } else { "Dark" })
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_dark(!dark, cx))),
-            )
-            .child(
-                Button::new("settings")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Settings)
-                    .label("Settings")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let view = cx.entity();
-                        settings::open(this.session.clone(), window, cx, move |problem, cx| {
-                            view.update(cx, |this, cx| {
-                                this.message = Some(problem);
-                                cx.notify();
-                            })
-                        });
-                    })),
-            )
-            .children(self.message.clone().map(|message| {
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(message)
-            }))
-    }
-}
-
-/// The colored method label.
-fn badge(method: Option<&str>, broken: bool, dark: bool) -> gpui::Div {
-    let label = match (method, broken) {
-        (_, true) => "ERR".to_string(),
-        (Some("DELETE"), _) => "DEL".to_string(),
-        (Some("OPTIONS"), _) => "OPT".to_string(),
-        (Some(m), _) => m.chars().take(5).collect(),
-        (None, _) => "—".to_string(),
-    };
-    let color = if broken {
-        theme::method_color("DELETE", dark)
-    } else {
-        theme::method_color(method.unwrap_or(""), dark)
-    };
-    div().text_size(px(10.5)).text_color(color).child(label)
-}
-
-impl Render for BrussoApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .font_family(cx.theme().font_family.clone())
-            .text_size(cx.theme().font_size)
-            .child(self.top_bar(cx))
-            .child(
-                div().flex_1().min_h_0().child(
-                    h_resizable("main")
-                        .child(
-                            resizable_panel()
-                                .size(px(260.))
-                                .size_range(px(180.)..px(480.))
-                                .child(self.sidebar(cx)),
-                        )
-                        .child(resizable_panel().child(self.main_area(cx))),
-                ),
-            )
-            .child(self.bottom_bar(cx))
     }
 }

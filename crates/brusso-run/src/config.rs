@@ -22,6 +22,9 @@ pub struct Settings {
     /// Run scripts, assertions and tests.
     pub scripts: bool,
     pub runner_delay_ms: u64,
+    /// Response below the request instead of beside it.
+    pub vertical: bool,
+    pub sidebar_hidden: bool,
     /// Collections opened before, newest first.
     pub recent: Vec<PathBuf>,
 }
@@ -36,6 +39,8 @@ impl Default for Settings {
             cookies: true,
             scripts: true,
             runner_delay_ms: 0,
+            vertical: false,
+            sidebar_hidden: false,
             recent: Vec::new(),
         }
     }

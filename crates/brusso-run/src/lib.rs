@@ -4,6 +4,7 @@
 
 pub mod collection;
 pub mod config;
+pub mod curl;
 pub mod draft;
 pub mod edit;
 mod exec;

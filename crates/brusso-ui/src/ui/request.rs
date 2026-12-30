@@ -6,10 +6,13 @@ use std::path::{Path, PathBuf};
 
 use brusso_bru::{Document, KeyValue};
 use brusso_run::Outcome;
+use std::sync::Arc;
+
 use gpui::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, Entity,
-    EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    div, img, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, ClipboardItem,
+    Context, Entity, EventEmitter, Image, ImageFormat, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
@@ -19,8 +22,10 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     resizable_panel,
     tab::{Tab, TabBar},
-    v_flex, ActiveTheme as _, Disableable as _, Sizable as _,
+    text::TextView,
+    v_flex, v_resizable, ActiveTheme as _, Disableable as _, Sizable as _,
 };
+use gpui_kit_assets::IconName;
 
 use super::{
     auth::{self, Kind},
@@ -102,6 +107,27 @@ struct Done {
     note: Option<String>,
 }
 
+/// How the response body is shown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResponseView {
+    /// Re-indented and highlighted.
+    Pretty,
+    /// As received.
+    Raw,
+    /// An image or a page drawn.
+    Preview,
+}
+
+impl ResponseView {
+    fn label(self) -> &'static str {
+        match self {
+            ResponseView::Pretty => "Pretty",
+            ResponseView::Raw => "Raw",
+            ResponseView::Preview => "Preview",
+        }
+    }
+}
+
 /// The user wants the file read from disk again, dropping the edits.
 pub struct Reload;
 
@@ -142,6 +168,11 @@ pub struct RequestPanel {
     response_tab: ResponseTab,
     exchange: Exchange,
     response_body: Entity<EditorState>,
+    response_view: ResponseView,
+    /// The response image, kept so it is decoded once.
+    preview_image: Option<Arc<Image>>,
+    /// What copying or saving the response had to say.
+    response_message: Option<String>,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -517,6 +548,9 @@ impl RequestPanel {
             response_tab: ResponseTab::Response,
             exchange: Exchange::Idle,
             response_body,
+            response_view: ResponseView::Pretty,
+            preview_image: None,
+            response_message: None,
             _subscriptions: subscriptions,
         }
     }
@@ -581,21 +615,23 @@ impl RequestPanel {
         cx.notify();
     }
 
-    /// The name, the edit marker and whatever saving has to say.
+    /// Why the file could not be saved, and, for folder and collection
+    /// settings that have no URL bar, their name.
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let dark = cx.theme().is_dark();
         let conflict = self.save_error.as_ref().is_some_and(|e| e.can_overwrite());
+        let named = self.kind != FileKind::Request;
         h_flex()
             .px_3()
-            .pt_2()
             .gap_2()
             .items_center()
-            .child(self.name())
-            .when(self.is_edited(), |this| {
+            .when(named || self.save_error.is_some(), |this| this.pt_2())
+            .when(named, |this| this.child(self.name()))
+            .when(named && self.is_edited(), |this| {
                 this.child(div().text_color(muted).child("• not saved"))
                     .child(
-                        Button::new("save")
+                        Button::new("save-settings")
                             .outline()
                             .xsmall()
                             .label("Save (Ctrl+S)")
@@ -656,16 +692,124 @@ impl RequestPanel {
     }
 
     fn finish(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
-        let mut note = None;
-        if let Some(received) = &outcome.response {
-            let body = response::display_body(received.header("content-type"), &received.body);
+        self.preview_image = outcome.response.as_ref().and_then(|received| {
+            let format = image_format(received.header("content-type")?)?;
+            Some(Arc::new(Image::from_bytes(format, received.body.clone())))
+        });
+        // An image is what one wants to see of an image.
+        if self.preview_image.is_some() {
+            self.response_view = ResponseView::Preview;
+        } else if self.response_view == ResponseView::Preview
+            && !outcome
+                .response
+                .as_ref()
+                .is_some_and(|r| is_html(&r.headers))
+        {
+            self.response_view = ResponseView::Pretty;
+        }
+        self.response_message = None;
+        self.exchange = Exchange::Done(Box::new(Done {
+            outcome,
+            note: None,
+        }));
+        self.show_body(window, cx);
+    }
+
+    /// Puts the body into the response editor the way the view asks.
+    fn show_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.response_view == ResponseView::Raw;
+        let Exchange::Done(done) = &mut self.exchange else {
+            return;
+        };
+        if let Some(received) = &done.outcome.response {
+            let mut body = response::display_body(received.header("content-type"), &received.body);
+            if raw && body.language == "json" {
+                body.text = String::from_utf8_lossy(&received.body).into_owned();
+                body.language = "text";
+            }
+            done.note = body.note;
             self.response_body.update(cx, |editor, cx| {
-                editor.set_highlighter(body.language, cx);
+                editor.set_highlighter(if raw { "text" } else { body.language }, cx);
                 editor.set_value(body.text, window, cx);
             });
-            note = body.note;
         }
-        self.exchange = Exchange::Done(Box::new(Done { outcome, note }));
+        cx.notify();
+    }
+
+    fn received(&self) -> Option<&brusso_run::Outcome> {
+        match &self.exchange {
+            Exchange::Done(done) if done.outcome.response.is_some() => Some(&done.outcome),
+            _ => None,
+        }
+    }
+
+    fn copy_response(&mut self, cx: &mut Context<Self>) {
+        let Some(response) = self.received().and_then(|o| o.response.as_ref()) else {
+            return;
+        };
+        // The whole body, also when the pane shows only its beginning.
+        let message = if let Ok(text) = std::str::from_utf8(&response.body) {
+            let pretty = (self.response_view == ResponseView::Pretty)
+                .then(|| response::pretty_json(text))
+                .flatten();
+            let text = pretty.unwrap_or_else(|| text.to_string());
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            "Copied"
+        } else {
+            "Not text: use Save to file"
+        };
+        self.response_message = Some(message.to_string());
+        cx.notify();
+    }
+
+    /// Writes the body, byte for byte, where the user says.
+    fn save_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(response) = self.received().and_then(|o| o.response.as_ref()) else {
+            return;
+        };
+        let body = response.body.clone();
+        let extension = extension(response.header("content-type"));
+        let folder = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let path = cx.prompt_for_new_path(&folder, Some(&format!("response.{extension}")));
+        cx.spawn_in(window, async move |this, cx| {
+            let message = match path.await {
+                Ok(Ok(Some(path))) => match std::fs::write(&path, body) {
+                    Ok(()) => format!("Saved to {}", path.display()),
+                    Err(error) => format!("Not saved: {error}"),
+                },
+                Ok(Ok(None)) => return,
+                _ => "The file dialog is not available".to_string(),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.response_message = Some(message);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Re-indents the JSON on screen, keeping `{{variables}}`.
+    pub fn prettify(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.request_tab != RequestTab::Body {
+            return;
+        }
+        let graphql = self.doc.body_mode() == "graphql";
+        let (editor, block) = match self.doc.body_mode() {
+            "json" => (self.body.clone(), None),
+            "graphql" => (self.graphql_vars.clone(), Some("body:graphql:vars")),
+            _ => return,
+        };
+        let text = editor.read(cx).value().to_string();
+        let Some(pretty) = response::pretty_template(&text) else {
+            return;
+        };
+        match block {
+            Some(block) if graphql => draft::set_text(&mut self.doc, block, &pretty),
+            _ => draft::set_body(&mut self.doc, "json", &pretty),
+        }
+        editor.update(cx, |editor, cx| editor.set_value(pretty, window, cx));
         cx.notify();
     }
 
@@ -721,58 +865,92 @@ impl RequestPanel {
         let method = self.doc.method().unwrap_or_else(|| "—".to_string());
         let color = theme::method_color(&method, cx.theme().is_dark());
         let sending = matches!(self.exchange, Exchange::Sending(_));
+        let edited = self.is_edited();
+        let accent = cx.theme().primary;
+        let muted = cx.theme().muted_foreground;
         let this = cx.entity();
         let selected = method.clone();
 
-        h_flex()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .items_center()
+        let method_menu = Button::new("method")
+            .ghost()
+            .small()
+            .dropdown_caret(true)
             .child(
-                Button::new("method")
-                    .outline()
-                    .dropdown_caret(true)
-                    .child(div().w(px(56.)).text_color(color).child(method))
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for method in draft::METHODS {
-                            let this = this.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(method)
-                                    .checked(selected == method)
-                                    .on_click(move |_, _, cx| {
-                                        this.update(cx, |this, cx| {
-                                            draft::set_method(&mut this.doc, method);
-                                            cx.notify();
-                                        })
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
+                div()
+                    .w(px(54.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .child(method),
             )
-            .child(div().flex_1().min_w_0().child(Input::new(&self.url)))
-            .child(if sending {
-                Button::new("cancel")
-                    .outline()
-                    .label("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.exchange = Exchange::Done(Box::new(Done {
-                            outcome: Outcome {
-                                error: Some("request cancelled".to_string()),
-                                ..Outcome::default()
-                            },
-                            note: None,
-                        }));
-                        cx.notify();
-                    }))
-            } else {
-                Button::new("send")
-                    .primary()
-                    .label("Send")
-                    .disabled(self.doc.method().is_none())
-                    .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-            })
+            .dropdown_menu(move |mut menu, _, _| {
+                for method in draft::METHODS {
+                    let this = this.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(method)
+                            .checked(selected == method)
+                            .on_click(move |_, _, cx| {
+                                this.update(cx, |this, cx| {
+                                    draft::set_method(&mut this.doc, method);
+                                    cx.notify();
+                                })
+                            }),
+                    );
+                }
+                menu
+            });
+        let send = if sending {
+            Button::new("cancel")
+                .ghost()
+                .small()
+                .icon(IconName::CircleStop)
+                .tooltip("Cancel")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.exchange = Exchange::Done(Box::new(Done {
+                        outcome: Outcome {
+                            error: Some("request cancelled".to_string()),
+                            ..Outcome::default()
+                        },
+                        note: None,
+                    }));
+                    cx.notify();
+                }))
+        } else {
+            Button::new("send")
+                .primary()
+                .small()
+                .icon(IconName::ArrowRight)
+                .tooltip("Send (Ctrl+Enter)")
+                .disabled(self.doc.method().is_none())
+                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+        };
+
+        div().px_3().py_2().child(
+            h_flex()
+                .h(px(36.))
+                .px_1()
+                .gap_1()
+                .items_center()
+                .rounded_md()
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(method_menu)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&self.url).appearance(false)),
+                )
+                .child(
+                    Button::new("save")
+                        .ghost()
+                        .small()
+                        .icon(IconName::Save)
+                        .text_color(if edited { accent } else { muted })
+                        .tooltip("Save (Ctrl+S)")
+                        .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
+                )
+                .child(send),
+        )
     }
 
     /// A button that shows the current value and offers `values`.
@@ -786,12 +964,17 @@ impl RequestPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let this = cx.entity();
+        let text = if label.is_empty() {
+            current.clone()
+        } else {
+            format!("{label}: {current}")
+        };
         h_flex().pb_2().child(
             Button::new(id)
                 .outline()
                 .small()
                 .dropdown_caret(true)
-                .label(format!("{label}: {current}"))
+                .label(text)
                 .dropdown_menu(move |mut menu, _, _| {
                     for &value in values {
                         let this = this.clone();
@@ -832,8 +1015,8 @@ impl RequestPanel {
         )
     }
 
-    fn auth_tab(&self, cx: &mut Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
+    /// The authentication mode and, outside a request, the modes it may be.
+    fn auth_mode_menu(&self, cx: &mut Context<Self>) -> (String, AnyElement) {
         let request = self.kind == FileKind::Request;
         let mode = if request {
             self.doc.auth_mode().to_string()
@@ -864,9 +1047,9 @@ impl RequestPanel {
         } else {
             &draft::AUTH_MODES
         };
-        let mode_menu = self.menu(
+        let menu = self.menu(
             "auth-mode",
-            "Auth",
+            "",
             mode.clone(),
             modes,
             move |this, mode, _, cx| {
@@ -879,6 +1062,21 @@ impl RequestPanel {
             },
             cx,
         );
+        (mode, menu.into_any_element())
+    }
+
+    fn auth_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let mode = if self.kind == FileKind::Request {
+            self.doc.auth_mode().to_string()
+        } else {
+            let default = if self.kind == FileKind::Folder {
+                "inherit"
+            } else {
+                "none"
+            };
+            self.doc.get("auth", "mode").unwrap_or(default).to_string()
+        };
         let grant = self
             .doc
             .get("auth:oauth2", "grant_type")
@@ -938,7 +1136,6 @@ impl RequestPanel {
             _ => None,
         };
         v_flex()
-            .child(mode_menu)
             .children(hint.map(|hint| div().text_color(muted).child(hint)))
             .children(fields)
             .into_any_element()
@@ -947,14 +1144,6 @@ impl RequestPanel {
     fn body_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let mode = self.doc.body_mode().to_string();
-        let menu = self.menu(
-            "body-mode",
-            "Body",
-            mode.clone(),
-            &draft::BODY_MODES,
-            |this, mode, window, cx| this.set_body_mode(mode, window, cx),
-            cx,
-        );
         let scroll = |id: &'static str, child: AnyElement| {
             div()
                 .id(id)
@@ -1013,11 +1202,7 @@ impl RequestPanel {
                 .child(format!("Body mode `{other}` is not supported."))
                 .into_any_element(),
         };
-        v_flex()
-            .size_full()
-            .child(menu)
-            .child(content)
-            .into_any_element()
+        v_flex().size_full().child(content).into_any_element()
     }
 
     fn request_content(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1095,6 +1280,37 @@ impl RequestPanel {
         }
     }
 
+    /// A tab's label, saying how much is in it.
+    fn tab_label(&self, tab: RequestTab, label: &'static str) -> String {
+        let rows = |rows: Vec<KeyValue>| rows.iter().filter(|r| r.enabled).count();
+        let doc = &self.doc;
+        let filled = |block: &str| doc.text_block(block).is_some_and(|t| !t.trim().is_empty());
+        let count = match tab {
+            RequestTab::Params => rows(doc.query_params()) + rows(doc.path_params()),
+            RequestTab::Headers => rows(doc.headers()),
+            RequestTab::Vars => {
+                rows(doc.key_values("vars:pre-request")) + rows(doc.response_vars())
+            }
+            RequestTab::Assert => rows(doc.assertions()),
+            _ => 0,
+        };
+        let marked = match tab {
+            RequestTab::Body => doc.body_mode() != "none",
+            RequestTab::Auth => {
+                !matches!(doc.auth_mode(), "none" | "inherit") && self.kind == FileKind::Request
+            }
+            RequestTab::Script => filled("script:pre-request") || filled("script:post-response"),
+            RequestTab::Tests => filled("tests"),
+            RequestTab::Docs => filled("docs"),
+            _ => false,
+        };
+        match (count, marked) {
+            (0, false) => label.to_string(),
+            (0, true) => format!("{label} •"),
+            (n, _) => format!("{label} {n}"),
+        }
+    }
+
     fn request_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = if self.kind == FileKind::Request {
             REQUEST_TABS
@@ -1110,21 +1326,65 @@ impl RequestPanel {
             self.request_tab,
             RequestTab::Body | RequestTab::Script | RequestTab::Tests | RequestTab::Docs
         );
+        // What belongs to the open tab sits at the end of the tab line.
+        let mut controls = h_flex().flex_shrink_0().gap_1().pr_2().items_start().pt_1();
+        match self.request_tab {
+            RequestTab::Body if self.kind == FileKind::Request => {
+                let mode = self.doc.body_mode().to_string();
+                let json = matches!(mode.as_str(), "json" | "graphql");
+                controls = controls
+                    .child(self.menu(
+                        "body-mode",
+                        "",
+                        mode,
+                        &draft::BODY_MODES,
+                        |this, mode, window, cx| this.set_body_mode(mode, window, cx),
+                        cx,
+                    ))
+                    .when(json, |controls| {
+                        controls.child(
+                            Button::new("prettify")
+                                .ghost()
+                                .small()
+                                .label("Prettify")
+                                .tooltip("Alt+Shift+F")
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.prettify(window, cx)),
+                                ),
+                        )
+                    });
+            }
+            RequestTab::Auth => {
+                controls = controls.child(self.auth_mode_menu(cx).1);
+            }
+            _ => {}
+        }
         v_flex()
             .size_full()
             .child(
-                TabBar::new("request-tabs")
-                    .px_2()
-                    .underline()
-                    .small()
-                    .selected_index(selected)
-                    .on_click(cx.listener(move |this, index: &usize, _, cx| {
-                        if let Some(&(tab, _)) = tabs.get(*index) {
-                            this.request_tab = tab;
-                            cx.notify();
-                        }
-                    }))
-                    .children(tabs.iter().map(|(_, label)| Tab::new().label(*label))),
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            TabBar::new("request-tabs")
+                                .px_2()
+                                .underline()
+                                .small()
+                                .menu(true)
+                                .selected_index(selected)
+                                .on_click(cx.listener(move |this, index: &usize, _, cx| {
+                                    if let Some(&(tab, _)) = tabs.get(*index) {
+                                        this.request_tab = tab;
+                                        cx.notify();
+                                    }
+                                }))
+                                .children(tabs.iter().map(|&(tab, label)| {
+                                    Tab::new().label(self.tab_label(tab, label))
+                                })),
+                        ),
+                    )
+                    .child(controls),
             )
             .child(
                 div()
@@ -1150,7 +1410,16 @@ impl RequestPanel {
         };
         let done = match &self.exchange {
             Exchange::Idle => {
-                return pane.child(message("Press Send to see the response.".into(), muted))
+                return pane.child(
+                    v_flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .text_color(muted)
+                        .child("Press Send to see the response.")
+                        .child("Ctrl+Enter  send    Ctrl+S  save    Ctrl+J  layout"),
+                )
             }
             Exchange::Sending(_) => return pane.child(message("Sending…".into(), muted)),
             Exchange::Done(done) => done,
@@ -1184,18 +1453,80 @@ impl RequestPanel {
                 })
             }));
 
+        let view = self.response_view;
+        let preview_possible = outcome
+            .response
+            .as_ref()
+            .is_some_and(|r| self.preview_image.is_some() || is_html(&r.headers));
         let status = outcome.response.as_ref().map(|received| {
+            let (for_view, for_more) = (cx.entity(), cx.entity());
             h_flex()
-                .gap_3()
-                .px_3()
+                .flex_shrink_0()
+                .gap_2()
+                .pr_2()
                 .items_center()
                 .child(
+                    Button::new("response-view")
+                        .outline()
+                        .xsmall()
+                        .dropdown_caret(true)
+                        .label(view.label())
+                        .dropdown_menu(move |mut menu, _, _| {
+                            let views = [ResponseView::Pretty, ResponseView::Raw]
+                                .into_iter()
+                                .chain(preview_possible.then_some(ResponseView::Preview));
+                            for choice in views {
+                                let this = for_view.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(choice.label())
+                                        .checked(view == choice)
+                                        .on_click(move |_, window, cx| {
+                                            this.update(cx, |this, cx| {
+                                                this.response_view = choice;
+                                                this.response_tab = ResponseTab::Response;
+                                                this.show_body(window, cx);
+                                            })
+                                        }),
+                                );
+                            }
+                            menu
+                        }),
+                )
+                .child(
                     div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme::status_color(received.status, dark))
                         .child(format!("{} {}", received.status, received.status_text)),
                 )
                 .child(div().child(format!("{} ms", received.elapsed_ms())))
                 .child(div().child(response::format_size(received.size())))
+                .child(
+                    Button::new("response-more")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Ellipsis)
+                        .dropdown_menu(move |menu, _, _| {
+                            let (copy, save, clear) =
+                                (for_more.clone(), for_more.clone(), for_more.clone());
+                            menu.item(PopupMenuItem::new("Copy response").on_click(
+                                move |_, _, cx| copy.update(cx, |this, cx| this.copy_response(cx)),
+                            ))
+                            .item(PopupMenuItem::new("Save response to file…").on_click(
+                                move |_, window, cx| {
+                                    save.update(cx, |this, cx| this.save_response(window, cx))
+                                },
+                            ))
+                            .item(
+                                PopupMenuItem::new("Clear response").on_click(move |_, _, cx| {
+                                    clear.update(cx, |this, cx| {
+                                        this.exchange = Exchange::Idle;
+                                        this.preview_image = None;
+                                        cx.notify();
+                                    })
+                                }),
+                            )
+                        }),
+                )
         });
 
         let mono = cx.theme().mono_font_family.clone();
@@ -1233,8 +1564,27 @@ impl RequestPanel {
         };
         let broken = !outcome.script_errors.is_empty();
 
+        let preview = self.response_tab == ResponseTab::Response && view == ResponseView::Preview;
         let content: AnyElement =
             match self.response_tab {
+                ResponseTab::Response if preview && outcome.response.is_some() => {
+                    match (&self.preview_image, &outcome.response) {
+                        (Some(image), _) => img(image.clone())
+                            .max_w_full()
+                            .max_h_full()
+                            .into_any_element(),
+                        (None, Some(received)) => TextView::html(
+                            "response-preview",
+                            String::from_utf8_lossy(
+                                &received.body[..received.body.len().min(response::MAX_DISPLAY)],
+                            )
+                            .into_owned(),
+                        )
+                        .selectable(true)
+                        .into_any_element(),
+                        _ => div().into_any_element(),
+                    }
+                }
                 ResponseTab::Response if outcome.response.is_some() => v_flex()
                     .size_full()
                     .when(broken, |this| {
@@ -1340,18 +1690,30 @@ impl RequestPanel {
                         .into_any_element()
                 }
             };
-        let editor = self.response_tab == ResponseTab::Response && outcome.response.is_some();
+        let editor =
+            self.response_tab == ResponseTab::Response && outcome.response.is_some() && !preview;
 
-        pane.child(h_flex().justify_between().child(tabs).children(status))
-            .child(
-                div()
-                    .id("response-content")
-                    .flex_1()
-                    .min_h_0()
-                    .p_3()
-                    .when(!editor, |this| this.overflow_y_scroll())
-                    .child(content),
-            )
+        pane.child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(div().flex_1().min_w_0().child(tabs))
+                .children(status),
+        )
+        .children(
+            self.response_message
+                .clone()
+                .map(|m| div().px_3().pt_1().text_color(muted).child(m)),
+        )
+        .child(
+            div()
+                .id("response-content")
+                .flex_1()
+                .min_h_0()
+                .p_3()
+                .when(!editor, |this| this.overflow_y_scroll())
+                .child(content),
+        )
     }
 
     /// Puts the cursor where typing is most likely.
@@ -1359,6 +1721,52 @@ impl RequestPanel {
         if self.kind == FileKind::Request && self.doc.url().unwrap_or_default().is_empty() {
             self.url.update(cx, |input, cx| input.focus(window, cx));
         }
+    }
+}
+
+/// The image kinds that can be drawn.
+fn image_format(content_type: &str) -> Option<ImageFormat> {
+    match content_type
+        .split(';')
+        .next()?
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "image/png" => Some(ImageFormat::Png),
+        "image/jpeg" => Some(ImageFormat::Jpeg),
+        "image/gif" => Some(ImageFormat::Gif),
+        "image/webp" => Some(ImageFormat::Webp),
+        "image/svg+xml" => Some(ImageFormat::Svg),
+        "image/bmp" => Some(ImageFormat::Bmp),
+        _ => None,
+    }
+}
+
+fn is_html(headers: &[(String, String)]) -> bool {
+    headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("content-type") && value.to_ascii_lowercase().contains("html")
+    })
+}
+
+/// The file name ending that suits a response.
+fn extension(content_type: Option<&str>) -> &'static str {
+    let kind = content_type.unwrap_or_default().to_ascii_lowercase();
+    let kind = kind.split(';').next().unwrap_or_default().trim();
+    match kind {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "application/pdf" => "pdf",
+        "application/zip" => "zip",
+        "text/html" => "html",
+        "text/csv" => "csv",
+        "text/plain" => "txt",
+        k if k.ends_with("json") => "json",
+        k if k.ends_with("xml") => "xml",
+        _ => "bin",
     }
 }
 
@@ -1383,6 +1791,7 @@ impl Render for RequestPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         let request = self.kind == FileKind::Request;
+        let vertical = self.session.read(cx).settings.vertical;
 
         v_flex()
             .size_full()
@@ -1395,7 +1804,12 @@ impl Render for RequestPanel {
                     .border_t_1()
                     .border_color(border)
                     .child(if request {
-                        h_resizable("split")
+                        let split = if vertical {
+                            v_resizable("split-below")
+                        } else {
+                            h_resizable("split")
+                        };
+                        split
                             .child(resizable_panel().child(self.request_pane(cx)))
                             .child(resizable_panel().child(self.response_pane(cx)))
                             .into_any_element()

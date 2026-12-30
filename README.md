@@ -42,6 +42,13 @@ cargo build --release -p brusso-ui
 Бори аввал build дар 4 ядро тақрибан 8 дақиқа гирифт. Агар RAM нарасад,
 `-j 2`-ро илова кунед.
 
+Барои илова кардан ба менюи барномаҳо (бе `sudo`, дар папкаи хонагии худ):
+
+```bash
+./install.sh            # насб ё навсозӣ
+./install.sh uninstall  # нест кардан
+```
+
 Барои санҷиш environment-и `demo`-ро интихоб кунед (боло, тарафи рост). Он ба
 `jsonplaceholder.typicode.com` мефиристад, ки server-и санҷишии оммавӣ аст.
 
@@ -70,11 +77,33 @@ cargo build --release -p brusso-ui
 
 **Барнома**
 
+- Сарлавҳаи худӣ бо тугмаҳои тиреза (GNOME дар Wayland ба барнома чорчӯба
+  намедиҳад), sidebar-и **Collections**, tab-ҳо.
+- **New request**: HTTP, GraphQL ё аз фармони `curl` (`-X`, `-H`, `-d`,
+  `--json`, `-F`, `-u`, `-b`, `-G`, `-I`). Файлҳои `@…` хонда намешаванд.
+  Option-ҳои дастгиринашуда (масалан `--proxy`, `--cert`) номбар мешаванд.
+- **Response**: Pretty, Raw ё Preview (расм ва HTML-и оддӣ, бе CSS ва
+  JavaScript), нусхабардорӣ, нигоҳ доштан ба файл.
+- **Prettify** барои body-и JSON; `{{var}}` вайрон намешавад.
+- Response дар паҳлӯ ё зери request; sidebar-ро пинҳон кардан мумкин.
 - Settings: санҷиши SSL/TLS, cookie, timeout, proxy, хомӯш кардани script,
   таваққуфи Runner.
 - Мавзӯи равшан/торик ва collection-ҳои охирин нигоҳ дошта мешаванд.
-- Shortcut: `Ctrl+Enter` фиристодан, `Ctrl+S` нигоҳ доштан, `Ctrl+N` request-и
-  нав, `Ctrl+W` бастани tab.
+
+| Shortcut | Кор |
+|---|---|
+| `Ctrl+Enter` | фиристодан |
+| `Ctrl+S`, `Ctrl+Shift+S` | нигоҳ доштан, ҳамаро |
+| `Ctrl+N` | request-и нав |
+| `Ctrl+W`, `Ctrl+Shift+W` | бастани tab, ҳамаро |
+| `Ctrl+Shift+T` | кушодани tab-и басташуда |
+| `Ctrl+1`…`Ctrl+9`, `Ctrl+PageUp/Down` | гузаштан байни tab-ҳо |
+| `Ctrl+F` | ҷустуҷӯ дар collection |
+| `Ctrl+E` | environment-ҳо |
+| `Ctrl+J` | response дар паҳлӯ ё поён |
+| `Ctrl+\` | sidebar |
+| `Alt+Shift+F` | Prettify |
+| `Ctrl+,` | Settings |
 
 ## Script, Assert, Tests
 
@@ -145,18 +174,22 @@ cargo build --release -p brusso-ui
 
 ## Суръат ва RAM
 
-Release build, Ubuntu 24.04, 4 vCPU, X11-и виртуалӣ (Xvfb 1280x800), бе GPU
+RAM ва binary пас аз тарҳи нав чен шуданд, суръати оғоз пеш аз он. Release build, Ubuntu 24.04, 4 vCPU, X11-и виртуалӣ (Xvfb 1280x800), бе GPU
 (software Vulkan), demo collection.
 
 | Чӣ | Натиҷа |
 |---|---|
 | Оғоз (аз `exec` то пайдо шудани дарахт), 5 маротиба | 267–296 ms |
-| RAM (PSS) баъд аз 30 сония бекорӣ | 157 MB |
-| Ҳаҷми binary | 52 MB |
+| RAM (PSS) баъд аз 30 сония бекорӣ | 156 MB |
+| Ҳаҷми binary | 50 MB |
 
 Дар Wayland ва GPU-и ҳақиқӣ чен карда нашудааст.
 
 ## Санҷиш
+
+UI дар X11 (Xvfb) ва Wayland (weston дар дохили он) санҷида шуд, на дар
+GNOME-и ҳақиқӣ ё Fedora. Равзанаи интихоби файл барои **Save response to
+file…** санҷида нашудааст.
 
 ```bash
 cargo test --workspace

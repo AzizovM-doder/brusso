@@ -129,3 +129,40 @@ pub fn pretty_json(text: &str) -> Option<String> {
     }
     Some(out)
 }
+
+/// [`pretty_json`] for a request body, where `{{variables}}` may stand in place
+/// of a value. `None` if it is still not JSON.
+pub fn pretty_template(text: &str) -> Option<String> {
+    // Variables outside strings are swapped for a number no body contains.
+    let mut plain = String::with_capacity(text.len());
+    let mut variables = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if !in_string && rest.starts_with("{{") {
+            if let Some(end) = rest.find("}}") {
+                let variable = &rest[..end + 2];
+                if !variable[2..end].contains(['{', '"', '\n']) {
+                    plain.push_str(&format!("9007199254{:06}", variables.len()));
+                    variables.push(variable);
+                    rest = &rest[end + 2..];
+                    continue;
+                }
+            }
+        }
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if in_string => escaped = true,
+            '"' => in_string = !in_string,
+            _ => {}
+        }
+        plain.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    let mut pretty = pretty_json(&plain)?;
+    for (i, variable) in variables.iter().enumerate() {
+        pretty = pretty.replacen(&format!("9007199254{i:06}"), variable, 1);
+    }
+    Some(pretty)
+}
