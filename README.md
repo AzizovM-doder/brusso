@@ -182,6 +182,19 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
   дар файл кушода меистанд: `{{variable}}` истифода баред.
 - Бо server-ҳои маҳаллӣ санҷида шуд, на бо proxy-и ҳақиқии ширкат.
 
+## Git
+
+Клики рост дар номи collection → **Git…**: файлҳои тағйирёфта ва diff, commit-и
+файлҳои интихобшуда, **Pull** (танҳо fast-forward), **Push**, branch.
+
+- Барномаи `git`-и худи шуморо истифода мебарад. Password напурсида мешавад:
+  барои remote SSH key ё credential helper лозим аст.
+- `.env`, `.pem`, `.key`, `.p12` бо ранги сурх ва бе интихоб меоянд.
+- Ҳанӯз нест: бекор кардани тағйирот, merge ва ҳалли conflict, clone.
+- Дар repository-и бегона эҳтиёт бошед: commit ва pull hook-ҳои онро иҷро
+  мекунанд (мисли `git` дар terminal).
+- Бо remote-и маҳаллӣ санҷида шуд, на бо GitHub.
+
 ## Ҳуҷҷати HTML
 
 Клики рост дар номи collection → **Generate docs…**, ё дар terminal:
@@ -294,7 +307,7 @@ brusso run users -r --bail --reporter-html report.html
 
 ## Ҳанӯз нест
 
-- Import аз Insomnia ва WSDL; Git дар UI.
+- Import аз Insomnia ва WSDL.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
 

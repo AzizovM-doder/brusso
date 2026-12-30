@@ -22,7 +22,7 @@ use gpui_component::{
 use super::{
     dialogs, docs,
     environments::{EnvEditor, Saved},
-    network, new_request, port,
+    git, network, new_request, port,
     request::{FileKind, Reload, RequestPanel, VariablesChanged},
     run_view::{Open, RunView},
     session::Session,
@@ -50,6 +50,7 @@ enum Command {
     Settings,
     Network,
     Docs,
+    Git,
     Run,
     Rename,
     Duplicate,
@@ -420,6 +421,32 @@ impl BrussoApp {
                 self.refresh_rows(cx);
             }
             Err(error) => self.message = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// A pull or a branch switch rewrote files: reads the tree again, and
+    /// every tab without unsaved edits.
+    fn files_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh(cx);
+        let unedited: Vec<(PathBuf, FileKind)> = self
+            .panels
+            .values()
+            .map(|panel| panel.read(cx))
+            .filter(|panel| !panel.is_edited())
+            .map(|panel| (panel.path().to_path_buf(), panel.kind()))
+            .collect();
+        for (path, kind) in unedited {
+            // A file that is gone keeps its tab as it was.
+            let _ = self.load_panel(path, kind, window, cx);
+        }
+        if self
+            .environments
+            .as_ref()
+            .is_some_and(|editor| !editor.read(cx).is_edited())
+        {
+            self.forget_tab(&TabKey::Environments, cx);
+            self.environments = None;
         }
         cx.notify();
     }
@@ -840,6 +867,13 @@ impl BrussoApp {
             }
             Command::Network => network::open(root, window, cx),
             Command::Docs => docs::open(root, window, cx),
+            Command::Git => {
+                let view = cx.entity();
+                let changed: git::Changed = std::rc::Rc::new(move |window, cx| {
+                    view.update(cx, |this, cx| this.files_changed(window, cx))
+                });
+                git::open(root, changed, window, cx)
+            }
             Command::Run => {
                 if path.is_dir() {
                     let folder = (path != root).then_some(path);

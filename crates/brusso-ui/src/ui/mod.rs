@@ -6,6 +6,7 @@ mod code;
 mod dialogs;
 mod docs;
 mod environments;
+mod git;
 mod icons;
 mod multipart;
 mod network;
