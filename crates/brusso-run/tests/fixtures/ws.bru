@@ -1,0 +1,33 @@
+meta {
+  name: Echo
+  type: ws
+  seq: 1
+}
+
+ws {
+  url: ws://x/echo
+  body: ws
+  auth: none
+}
+
+headers {
+  x-a: 1
+}
+
+body:ws {
+  name: hello
+  type: json
+  content: '''
+    {
+      "hello": 1
+    }
+  '''
+}
+
+body:ws {
+  name: ping
+  type: text
+  content: '''
+    ping
+  '''
+}

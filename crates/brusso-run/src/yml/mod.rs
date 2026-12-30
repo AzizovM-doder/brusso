@@ -108,6 +108,33 @@ fn pairs(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
 }
 
 /// The text of a new request file.
+pub(crate) fn new_socket(name: &str, seq: &str, url: &str) -> Result<String, String> {
+    let message = pairs([("type", "json".into()), ("data", "{}".into())]);
+    let item = pairs([
+        ("title", "message 1".into()),
+        ("selected", true.into()),
+        ("message", message),
+    ]);
+    emit::emit(&pairs([
+        (
+            "info",
+            pairs([
+                ("name", name.into()),
+                ("type", "websocket".into()),
+                ("seq", seq.parse::<u32>().unwrap_or(1).into()),
+            ]),
+        ),
+        (
+            "websocket",
+            pairs([
+                ("url", url.into()),
+                ("auth", "inherit".into()),
+                ("message", Value::Sequence(vec![item])),
+            ]),
+        ),
+    ]))
+}
+
 pub(crate) fn new_request(name: &str, seq: u32) -> Result<String, String> {
     emit::emit(&pairs([
         (

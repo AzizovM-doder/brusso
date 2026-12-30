@@ -115,6 +115,15 @@ cargo build --release -p brusso-ui
 
 History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳастанд.
 
+**Протоколҳо**
+
+- **SSE** (`text/event-stream`): ҷавоб ҳангоми омадан нишон дода мешавад,
+  **Stop** онро қатъ мекунад ва чизи гирифташуда мемонад.
+- **WebSocket** (New request → WebSocket): Connect, паёмҳои дар файл
+  нигоҳдошта, log-и паёмҳо. Auth ва header-ҳои collection/папка татбиқ
+  мешаванд. Ҳанӯз нест: proxy ва хомӯш кардани санҷиши TLS барои WebSocket,
+  фиристодани паёми binary, tab-и Auth.
+
 **Барнома**
 
 - Сарлавҳаи худӣ бо тугмаҳои тиреза (GNOME дар Wayland ба барнома чорчӯба

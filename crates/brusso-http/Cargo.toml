@@ -13,7 +13,7 @@ base64 = "0.22"
 url = "2.5"
 percent-encoding = "2.3"
 mime_guess = "2"
-tokio = { version = "1", features = ["fs", "time", "net", "io-util"] }
+tokio = { version = "1", features = ["fs", "time", "net", "io-util", "macros", "sync"] }
 serde_json = "1"
 cookie_store = "0.22"
 rand = "0.8"
@@ -34,6 +34,9 @@ reqwest = { version = "0.13", default-features = false, features = [
     "deflate",
     "cookies",
 ] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 
 [dev-dependencies]
+futures-util = { version = "0.3.34", features = ["sink"] }
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "io-util", "time"] }

@@ -35,6 +35,8 @@ use gpui_kit_assets::IconName;
 
 use brusso_http::{Response, StreamEvent};
 
+mod socket;
+
 use super::{
     auth::{self, Kind},
     code, dialogs,
@@ -192,6 +194,8 @@ pub struct RequestPanel {
     response_tab: ResponseTab,
     exchange: Exchange,
     live: Option<Live>,
+    /// Set for a WebSocket request, which has its own form.
+    socket: Option<socket::Socket>,
     response_body: Entity<EditorState>,
     response_view: ResponseView,
     /// The response image, kept so it is decoded once.
@@ -327,7 +331,12 @@ impl RequestPanel {
         let collection = session.read(cx).root.clone();
         let text = |block: &str| doc.text_block(block).unwrap_or_default().to_string();
 
-        let url_value = doc.url().unwrap_or_default().to_string();
+        let websocket = brusso_run::ws::is_websocket(&doc);
+        let url_value = if websocket {
+            brusso_run::ws::url(&doc).to_string()
+        } else {
+            doc.url().unwrap_or_default().to_string()
+        };
         let url = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("https://")
@@ -567,7 +576,10 @@ impl RequestPanel {
             .into();
         // Another environment changes what the names stand for.
         subs.push(cx.observe(&session, |_, _, cx| cx.notify()));
+        let socket = (websocket && kind == FileKind::Request)
+            .then(|| socket::Socket::new(&brusso_run::ws::messages(&doc), window, cx, subs));
         let request_tab = match kind {
+            FileKind::Request if websocket => RequestTab::Body,
             FileKind::Request if mode == "none" => RequestTab::Params,
             FileKind::Request => RequestTab::Body,
             _ => RequestTab::Headers,
@@ -607,6 +619,7 @@ impl RequestPanel {
             response_tab: ResponseTab::Response,
             exchange: Exchange::Idle,
             live: None,
+            socket,
             response_body,
             response_view: ResponseView::Pretty,
             preview_image: None,
@@ -726,6 +739,9 @@ impl RequestPanel {
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.socket.is_some() {
+            return self.socket_go(window, cx);
+        }
         if self.kind != FileKind::Request || matches!(self.exchange, Exchange::Sending(_)) {
             return;
         }
@@ -2350,6 +2366,19 @@ impl Render for RequestPanel {
         if self.kind == FileKind::Request {
             self.sync_variables(window, cx);
         }
+        if let Some(socket) = &self.socket {
+            let vertical = self.session.read(cx).settings.vertical;
+            return v_flex()
+                .size_full()
+                .child(self.title_bar(cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.socket_view(socket, vertical, cx)),
+                )
+                .into_any_element();
+        }
         let border = cx.theme().border;
         let request = self.kind == FileKind::Request;
         let vertical = self.session.read(cx).settings.vertical;
@@ -2381,5 +2410,6 @@ impl Render for RequestPanel {
                         self.request_pane(cx).into_any_element()
                     }),
             )
+            .into_any_element()
     }
 }

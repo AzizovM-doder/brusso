@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use brusso_bru::{Document, Environment};
+use brusso_bru::{Block, Content, Document, Entry, Environment, Item, Node};
 use brusso_http::{prepare_in, Body, Client, PartData, Request, Response, Variables};
 use brusso_script::{
     Host, Input, Job, Log, Output, PathParam, Scopes, ScriptRequest, ScriptResponse, TestResult,
@@ -124,6 +124,15 @@ impl Context {
             stream: None,
         }
     }
+}
+
+/// What a WebSocket connection is opened with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    /// Variables with no value.
+    pub unresolved: Vec<String>,
 }
 
 /// The request that went out.
@@ -580,6 +589,66 @@ impl Context {
         let prepared =
             prepare_in(&effective, &values, self.root.as_deref()).map_err(|e| e.to_string())?;
         Ok(codegen::generate(&prepared.request, language))
+    }
+
+    /// Where a WebSocket request connects, and the headers it sends: with
+    /// variables, inherited headers and authorisation applied.
+    pub fn socket_target(&self, path: &Path, request: &Document) -> Result<Target, String> {
+        let chain = match &self.root {
+            Some(root) => Chain::load(root, path),
+            None => Chain::default(),
+        };
+        let mut values = variables(&scopes(self, &chain, request));
+        values.extend(self.prompts.clone());
+        // The preparation of an HTTP request is what is wanted here too, so
+        // the address goes through it as `http`.
+        let address = brusso_http::interpolate(crate::ws::url(request), &values);
+        let written = address.text.trim();
+        let lower = written.to_ascii_lowercase();
+        let as_http = if lower.starts_with("ws://") {
+            format!("http://{}", &written[5..])
+        } else if lower.starts_with("wss://") {
+            format!("https://{}", &written[6..])
+        } else {
+            written.to_string()
+        };
+        let mut http = request.clone();
+        let auth = request.get("ws", "auth").unwrap_or("none");
+        http.nodes
+            .retain(|node| !matches!(&node.item, Item::Block(b) if b.name == "ws"));
+        http.nodes.push(Node {
+            blank_lines_before: 1,
+            item: Item::Block(Block {
+                name: "get".to_string(),
+                content: Content::Dict(vec![Entry::new("url", as_http), Entry::new("auth", auth)]),
+            }),
+        });
+        let effective = chain.apply(&http);
+        let prepared =
+            prepare_in(&effective, &values, self.root.as_deref()).map_err(|e| e.to_string())?;
+        let url = match prepared.request.url.split_once("://") {
+            Some(("https", rest)) => format!("wss://{rest}"),
+            Some((_, rest)) => format!("ws://{rest}"),
+            None => format!("ws://{}", prepared.request.url),
+        };
+        let mut unresolved = address.unresolved;
+        unresolved.extend(prepared.unresolved);
+        Ok(Target {
+            url,
+            headers: prepared.request.headers,
+            unresolved: unresolved.into_iter().collect(),
+        })
+    }
+
+    /// `text` with the variables of the request in `path` filled in.
+    pub fn filled(&self, path: &Path, request: &Document, text: &str) -> String {
+        let chain = match &self.root {
+            Some(root) => Chain::load(root, path),
+            None => Chain::default(),
+        };
+        let mut values = variables(&scopes(self, &chain, request));
+        values.extend(self.prompts.clone());
+        brusso_http::interpolate(text, &values).text
     }
 
     /// Runs `request`, whose file is `path`. Needs a Tokio runtime.

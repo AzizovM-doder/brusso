@@ -177,6 +177,8 @@ pub struct RequestEntry {
     pub path: PathBuf,
     /// Upper-cased; `None` if the file is not an HTTP request.
     pub method: Option<String>,
+    /// `WS` for a request that is not HTTP.
+    pub protocol: Option<String>,
     pub seq: Option<u32>,
     /// Why the file could not be read.
     pub error: Option<String>,
@@ -246,7 +248,7 @@ fn push_rows(items: &[Item], depth: usize, collapsed: &HashSet<PathBuf>, rows: &
                 name: request.name.clone(),
                 path: request.path.clone(),
                 kind: RowKind::Request {
-                    method: request.method.clone(),
+                    method: request.method.clone().or_else(|| request.protocol.clone()),
                     broken: request.error.is_some(),
                 },
             }),
@@ -323,6 +325,7 @@ fn read_request(path: PathBuf) -> RequestEntry {
         Ok(doc) => RequestEntry {
             name: doc.name().map(str::to_string).unwrap_or(stem),
             method: doc.method(),
+            protocol: crate::ws::is_websocket(&doc).then(|| "WS".to_string()),
             seq: doc.get("meta", "seq").and_then(|s| s.parse().ok()),
             error: None,
             path,
@@ -330,6 +333,7 @@ fn read_request(path: PathBuf) -> RequestEntry {
         Err(error) => RequestEntry {
             name: stem,
             method: None,
+            protocol: None,
             seq: None,
             error: Some(error),
             path,

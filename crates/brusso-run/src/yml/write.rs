@@ -8,6 +8,7 @@ use brusso_bru::{KeyValue, MultipartField, PartValue};
 
 use super::model::{Body, Model};
 use super::{auth_keys, text_of, Kind, OAUTH2_KEYS, OAUTH2_PARAMS};
+use crate::ws::Message;
 
 /// Where Bruno puts each key, so that new ones land in the usual place.
 const TOP: &[&str] = &[
@@ -252,6 +253,9 @@ fn request(root: &mut Mapping, old: &Model, new: &Model) {
             body(section, old, new);
         }
         auth(section, old, new, SECTION);
+        if old.messages != new.messages {
+            messages(section, &new.messages);
+        }
     });
     within(root, "runtime", TOP, |runtime| {
         variables(runtime, old, new, RUNTIME);
@@ -274,6 +278,31 @@ fn request(root: &mut Mapping, old: &Model, new: &Model) {
     if old.docs != new.docs {
         docs(root, &new.docs, false);
     }
+}
+
+/// Writes the messages of a WebSocket request, keeping which one was selected.
+fn messages(section: &mut Mapping, new: &[Message]) {
+    let old = list(section, "message");
+    let items = new
+        .iter()
+        .enumerate()
+        .map(|(index, message)| {
+            let mut body = Mapping::new();
+            body.insert("type".into(), message.kind.as_str().into());
+            body.insert("data".into(), message.content.as_str().into());
+            let mut item = old
+                .get(index)
+                .and_then(Value::as_mapping)
+                .cloned()
+                .unwrap_or_default();
+            item.insert("title".into(), message.name.as_str().into());
+            item.entry("selected".into())
+                .or_insert_with(|| (index == 0).into());
+            item.insert("message".into(), Value::Mapping(body));
+            Value::Mapping(item)
+        })
+        .collect();
+    set_list(section, "message", items, SECTION);
 }
 
 fn settings_file(root: &mut Mapping, kind: Kind, old: &Model, new: &Model) {

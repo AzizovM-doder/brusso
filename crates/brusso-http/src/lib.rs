@@ -10,6 +10,7 @@ mod cookies;
 mod interpolate;
 mod multipart;
 mod prepare;
+mod socket;
 mod util;
 
 pub use auth::Auth;
@@ -20,4 +21,5 @@ pub use cookies::{CookieInfo, Cookies};
 pub use interpolate::{interpolate, Interpolated, Variables};
 pub use multipart::{Part, PartData};
 pub use prepare::{prepare, prepare_in, strip_json_comments, variables, PrepareError, Prepared};
+pub use socket::{socket, SocketCommand, SocketEvent};
 pub use util::DYNAMIC_VARIABLES;

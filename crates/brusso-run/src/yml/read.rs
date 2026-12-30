@@ -124,7 +124,18 @@ fn request(out: &mut Builder, root: &Mapping) {
     let mode = auth_mode(auth);
     match protocol {
         "grpc" => out.dict("grpc", vec![entry("url", field(section, "url"), true)]),
-        "websocket" => out.dict("ws", vec![entry("url", field(section, "url"), true)]),
+        "websocket" => {
+            out.dict(
+                "ws",
+                vec![
+                    entry("url", field(section, "url"), true),
+                    entry("body", "ws", true),
+                    entry("auth", mode.clone(), true),
+                ],
+            );
+            out.dict("headers", rows(section.get("headers")));
+            socket_messages(out, section.get("message"));
+        }
         _ => {
             let method = match field(section, "method") {
                 m if m.is_empty() => "GET".to_string(),
@@ -205,6 +216,31 @@ fn request(out: &mut Builder, root: &Mapping) {
         out.dict("settings", entries);
     }
     docs(out, root);
+}
+
+/// `message` is one `{type, data}`, or a list of `{title, message}`.
+fn socket_messages(out: &mut Builder, value: Option<&Value>) {
+    let empty = Mapping::new();
+    let list: Vec<(String, &Mapping)> = match value {
+        Some(Value::Sequence(_)) => items(value)
+            .map(|item| {
+                let message = item.get("message").and_then(Value::as_mapping);
+                (field(item, "title"), message.unwrap_or(&empty))
+            })
+            .collect(),
+        Some(Value::Mapping(map)) => vec![(String::new(), map)],
+        _ => Vec::new(),
+    };
+    for (title, message) in list {
+        out.block(
+            "body:ws",
+            Content::Dict(vec![
+                entry("name", title, true),
+                entry("type", field(message, "type"), true),
+                entry("content", field(message, "data"), true),
+            ]),
+        );
+    }
 }
 
 fn settings_file(out: &mut Builder, root: &Mapping, kind: Kind) {

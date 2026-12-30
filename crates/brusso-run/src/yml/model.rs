@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use brusso_bru::{Content, Document, Item, KeyValue, MultipartField};
 
 use super::{Kind, OAUTH2_PARAMS, PLACEMENTS, SETTINGS};
+use crate::ws::{self, Message};
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Model {
@@ -38,6 +39,7 @@ pub(super) struct Model {
     pub extends: Option<String>,
     pub variables: Vec<KeyValue>,
     pub secrets: Vec<KeyValue>,
+    pub messages: Vec<Message>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -98,13 +100,14 @@ impl Model {
                 }
                 .to_string();
                 model.tags = tags(doc);
-                if matches!(model.protocol.as_str(), "grpc" | "websocket") {
-                    let block = if model.protocol == "grpc" {
-                        "grpc"
-                    } else {
-                        "ws"
-                    };
-                    model.url = value(block, "url").unwrap_or_default();
+                if model.protocol == "websocket" {
+                    model.url = ws::url(doc).to_string();
+                    model.body_mode = String::new();
+                    model.headers = doc.headers();
+                    model.auth_mode = doc.get("ws", "auth").unwrap_or("none").to_string();
+                    model.messages = ws::messages(doc);
+                } else if model.protocol == "grpc" {
+                    model.url = value("grpc", "url").unwrap_or_default();
                     model.body_mode = String::new();
                 } else {
                     model.method = doc.method().unwrap_or_else(|| "GET".to_string());

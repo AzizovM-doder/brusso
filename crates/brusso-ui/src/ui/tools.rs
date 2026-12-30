@@ -433,10 +433,18 @@ fn gather(items: &[Item], place: &str, out: &mut Vec<Found>) {
             Item::Request(request) => {
                 let url = collection::read_document(&request.path)
                     .ok()
-                    .and_then(|doc| doc.url().map(str::to_string))
+                    .map(|doc| {
+                        doc.url()
+                            .unwrap_or_else(|| brusso_run::ws::url(&doc))
+                            .to_string()
+                    })
                     .unwrap_or_default();
                 out.push(Found {
-                    method: request.method.clone().unwrap_or_default(),
+                    method: request
+                        .method
+                        .clone()
+                        .or_else(|| request.protocol.clone())
+                        .unwrap_or_default(),
                     name: request.name.clone(),
                     place: place.to_string(),
                     url,

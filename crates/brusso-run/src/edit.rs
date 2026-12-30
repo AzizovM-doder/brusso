@@ -128,6 +128,29 @@ pub fn new_request(folder: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(file)
 }
 
+/// Creates a WebSocket request to `url` and returns its file.
+pub fn new_socket_request(folder: &Path, name: &str, url: &str) -> io::Result<PathBuf> {
+    let format = format_in(folder);
+    let file = request_file(folder, name, format)?;
+    let seq = next_seq(folder, format).to_string();
+    let text = match format {
+        Format::Bru => render(vec![
+            dict(
+                "meta",
+                &[("name", name.trim()), ("type", "ws"), ("seq", &seq)],
+            ),
+            dict("ws", &[("url", url), ("body", "ws"), ("auth", "inherit")]),
+            dict(
+                "body:ws",
+                &[("name", "message 1"), ("type", "json"), ("content", "{}")],
+            ),
+        ])?,
+        Format::Yml => yml::new_socket(name.trim(), &seq, url).map_err(io::Error::other)?,
+    };
+    create(&file, &text)?;
+    Ok(file)
+}
+
 /// Creates a request that sends what `spec` describes and returns its file.
 pub fn new_request_from(
     folder: &Path,

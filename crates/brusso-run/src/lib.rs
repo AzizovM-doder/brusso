@@ -15,8 +15,9 @@ pub mod inherit;
 pub mod port;
 mod runner;
 pub mod save;
+pub mod ws;
 pub mod yml;
 
 pub use brusso_script::{Log, TestResult};
-pub use exec::{prompt_names, Context, Outcome, Sent, State, VariableInfo};
+pub use exec::{prompt_names, Context, Outcome, Sent, State, Target, VariableInfo};
 pub use runner::{requests_in, run_all, Progress, RunItem, RunOptions};
