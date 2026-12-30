@@ -1,0 +1,38 @@
+enum Role {
+  ADMIN
+  MEMBER
+}
+
+input UserInput {
+  name: String!
+  role: Role!
+  age: Int
+}
+
+type Post {
+  id: ID!
+  title: String!
+  comments(limit: Int = 10): [String!]!
+}
+
+type User {
+  id: ID!
+  name: String!
+  role: Role!
+  posts(first: Int, tag: String): [Post!]!
+  friend: User
+  oldName: String @deprecated
+}
+
+union Hit = User | Post
+
+type Query {
+  user(id: ID!): User
+  users(role: Role): [User!]!
+  search(text: String!): [Hit!]!
+  version: String!
+}
+
+type Mutation {
+  createUser(input: UserInput!, notify: Boolean! = true): User!
+}

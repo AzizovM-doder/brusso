@@ -12,6 +12,7 @@ mod port;
 mod request;
 mod rows;
 mod run_view;
+mod schema;
 mod session;
 mod settings;
 mod theme;

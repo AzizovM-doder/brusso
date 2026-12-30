@@ -4,12 +4,13 @@
 
 use std::path::{Path, PathBuf};
 
-use brusso_bru::{Document, KeyValue};
+use brusso_bru::{Document, Item, KeyValue};
 use brusso_run::{
     collection::{self, Collection},
     config::HistoryEntry,
     edit,
     examples::{self, Example},
+    graphql::{self, Schema},
     Outcome,
 };
 use std::{sync::Arc, time::Instant};
@@ -42,6 +43,7 @@ use super::{
     code, dialogs,
     multipart::MultipartEditor,
     rows::{RowsChanged, RowsEditor},
+    schema,
     session::Session,
     theme, tools,
     vars::{self, Known, Meaning},
@@ -194,6 +196,10 @@ pub struct RequestPanel {
     response_tab: ResponseTab,
     exchange: Exchange,
     live: Option<Live>,
+    /// The schema of a GraphQL server, by the address it was read from.
+    schema: Option<(String, std::rc::Rc<Schema>)>,
+    /// Set while the schema is being asked for.
+    schema_loading: Option<Task<()>>,
     /// Set for a WebSocket request, which has its own form.
     socket: Option<socket::Socket>,
     response_body: Entity<EditorState>,
@@ -635,6 +641,8 @@ impl RequestPanel {
             exchange: Exchange::Idle,
             live: None,
             socket,
+            schema: None,
+            schema_loading: None,
             response_body,
             response_view: ResponseView::Pretty,
             preview_image: None,
@@ -1132,6 +1140,100 @@ impl RequestPanel {
             window,
             cx,
         );
+    }
+
+    /// Opens the schema window, asking the server for the schema first when it
+    /// is not known for this address, or when `again`.
+    fn show_schema(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.doc.url().unwrap_or_default().to_string();
+        let problem = |this: &mut Self, text: String, cx: &mut Context<Self>| {
+            this.response_message = None;
+            this.exchange = Exchange::Done(Box::new(Done {
+                outcome: Outcome {
+                    error: Some(format!("Schema: {text}")),
+                    ..Outcome::default()
+                },
+                note: None,
+            }));
+            cx.notify();
+        };
+        if let Some((known, schema)) = &self.schema {
+            if *known == url && !again {
+                let this = cx.entity();
+                let use_query: schema::Use =
+                    std::rc::Rc::new(move |query, variables, window, cx| {
+                        this.update(cx, |this, cx| this.use_query(query, variables, window, cx))
+                    });
+                return schema::open(schema.clone(), use_query, window, cx);
+            }
+        }
+        if self.schema_loading.is_some() || matches!(self.exchange, Exchange::Sending(_)) {
+            return;
+        }
+        // The request as it is, asking about the schema and nothing else.
+        let mut doc = self.doc.clone();
+        draft::set_text(&mut doc, "body:graphql", graphql::INTROSPECTION);
+        for block in [
+            "body:graphql:vars",
+            "script:pre-request",
+            "script:post-response",
+            "tests",
+            "assert",
+            "vars:post-response",
+        ] {
+            doc.nodes
+                .retain(|node| !matches!(&node.item, Item::Block(b) if b.name == block));
+        }
+        let path = self.path.clone();
+        let started = self.session.read(cx).context().and_then(|mut context| {
+            context.scripts = false;
+            runner::spawn(async move { context.execute(&path, &doc).await })
+        });
+        let in_flight = match started {
+            Ok(in_flight) => in_flight,
+            Err(error) => return problem(self, error, cx),
+        };
+        self.schema_loading = Some(cx.spawn_in(window, async move |this, cx| {
+            let schema =
+                in_flight
+                    .await
+                    .and_then(|outcome| match (outcome.response, outcome.error) {
+                        (Some(response), _) => {
+                            Schema::parse(&String::from_utf8_lossy(&response.body))
+                                .map_err(|e| format!("{} {e}", response.status))
+                        }
+                        (None, error) => Err(error.unwrap_or_default()),
+                    });
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.schema_loading = None;
+                match schema {
+                    Ok(schema) => {
+                        this.schema = Some((url, std::rc::Rc::new(schema)));
+                        this.show_schema(false, window, cx);
+                    }
+                    Err(error) => problem(this, error, cx),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn use_query(
+        &mut self,
+        query: String,
+        variables: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        draft::set_text(&mut self.doc, "body:graphql", &query);
+        draft::set_text(&mut self.doc, "body:graphql:vars", &variables);
+        self.graphql
+            .update(cx, |editor, cx| editor.set_value(query, window, cx));
+        self.graphql_vars
+            .update(cx, |editor, cx| editor.set_value(variables, window, cx));
+        self.sent += 1;
+        cx.notify();
     }
 
     fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1864,6 +1966,31 @@ impl RequestPanel {
                         |this, mode, window, cx| this.set_body_mode(mode, window, cx),
                         cx,
                     ))
+                    .when(self.doc.body_mode() == "graphql", |controls| {
+                        controls
+                            .child(
+                                Button::new("schema")
+                                    .ghost()
+                                    .small()
+                                    .label("Schema")
+                                    .tooltip("Pick fields from the server's schema")
+                                    .loading(self.schema_loading.is_some())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.show_schema(false, window, cx)
+                                    })),
+                            )
+                            .when(self.schema.is_some(), |controls| {
+                                controls.child(
+                                    Button::new("schema-again")
+                                        .ghost()
+                                        .small()
+                                        .label("Reload schema")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.show_schema(true, window, cx)
+                                        })),
+                                )
+                            })
+                    })
                     .when(json, |controls| {
                         controls.child(
                             Button::new("prettify")

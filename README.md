@@ -128,6 +128,12 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
   тугмаи **Template**. `grpc://` бе TLS, `grpcs://` бо TLS. Ҳанӯз нест:
   proxy, certificate-и client. Server-и санҷишӣ:
   `cargo run -p brusso-http --example grpc_server`.
+- **GraphQL schema** (Body → graphql → **Schema**): schema аз server бо
+  introspection хонда мешавад; field, argument ва union-ҳоро интихоб мекунед,
+  query ва variables сохта мешаванд (**Use this query** матни пештараро иваз
+  мекунад). Қимати variables холӣ ё намунавӣ аст, онро худатон пур кунед.
+  Ҳанӯз нест: автопурракунӣ дар editor, ҷустуҷӯ дар schema. Бо server-и
+  санҷишӣ санҷида шуд, на бо server-и GraphQL-и ҳақиқӣ.
 
 **Барнома**
 
@@ -197,7 +203,6 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 - Ҳангоми save танҳо қисми тағйирёфта аз нав навишта мешавад. `examples`,
   `description` ва калидҳои номаълум мемонанд.
 - **Comment-ҳои `#` дар файли тағйирёфта гум мешаванд.**
-- gRPC ва WebSocket танҳо дар рӯйхат дида мешаванд, фиристода намешаванд.
 - Табдил додани collection-и `.bru` ба YAML дар Brusso ҳанӯз нест.
 
 ## Нигоҳ доштан чӣ гуна кор мекунад
@@ -230,9 +235,7 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 
 ## Ҳанӯз нест
 
-- gRPC, WebSocket.
-- Import аз Insomnia ва WSDL; Git дар UI, code generator, response examples,
-  global environment.
+- Import аз Insomnia ва WSDL; Git дар UI.
 - Client certificate ва proxy-и алоҳидаи collection.
 - Runner: iteration бо CSV/JSON ва ҳисобот; CLI.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта

@@ -11,6 +11,7 @@ pub mod edit;
 pub mod examples;
 mod exec;
 pub mod format;
+pub mod graphql;
 pub mod inherit;
 pub mod port;
 pub mod protocols;
