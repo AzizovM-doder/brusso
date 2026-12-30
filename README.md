@@ -149,8 +149,8 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
   JavaScript), нусхабардорӣ, нигоҳ доштан ба файл.
 - **Prettify** барои body-и JSON; `{{var}}` вайрон намешавад.
 - Response дар паҳлӯ ё зери request; sidebar-ро пинҳон кардан мумкин.
-- Settings: санҷиши SSL/TLS, cookie, timeout, proxy, хомӯш кардани script,
-  таваққуфи Runner.
+- Settings: санҷиши SSL/TLS, cookie, timeout, proxy, CA-и иловагӣ (PEM),
+  хомӯш кардани script, таваққуфи Runner.
 - Мавзӯи равшан/торик ва collection-ҳои охирин нигоҳ дошта мешаванд.
 
 | Shortcut | Кор |
@@ -167,6 +167,8 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 | `Ctrl+\` | sidebar |
 | `Alt+Shift+F` | Prettify |
 | `Ctrl+,` | Settings |
+| `Ctrl+K` | ҷустуҷӯи request дар ҳама collection |
+| `Ctrl +`, `Ctrl -`, `Ctrl 0` | калон, хурд, ҳаҷми оддӣ (80–160%) |
 
 ## Proxy ва client certificate-и collection
 

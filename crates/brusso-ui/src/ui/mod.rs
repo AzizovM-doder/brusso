@@ -48,6 +48,9 @@ gpui::actions!(
         EditEnvironments,
         Preferences,
         GlobalSearch,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
     ]
 );
 
@@ -83,6 +86,10 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(key("mod-e"), EditEnvironments, None),
         KeyBinding::new(key("mod-,"), Preferences, None),
         KeyBinding::new(key("mod-k"), GlobalSearch, None),
+        KeyBinding::new(key("mod-="), ZoomIn, None),
+        KeyBinding::new(key("mod-+"), ZoomIn, None),
+        KeyBinding::new(key("mod--"), ZoomOut, None),
+        KeyBinding::new(key("mod-0"), ZoomReset, None),
     ];
     for n in 1..=9 {
         bindings.push(KeyBinding::new(
@@ -100,7 +107,7 @@ pub fn run(collection: Option<PathBuf>) {
         .with_assets(icons::Icons)
         .run(move |cx| {
             gpui_component::init(cx);
-            theme::apply(false, cx);
+            theme::apply(false, 100, cx);
             cx.bind_keys(key_bindings());
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

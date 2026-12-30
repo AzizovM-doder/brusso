@@ -28,7 +28,7 @@ use super::{
     session::Session,
     settings, theme, tools, CloseAllTabs, CloseTab, EditEnvironments, GlobalSearch, NewRequest,
     NextTab, Preferences, Prettify, PreviousTab, ReopenTab, SaveAll, SaveRequest, SearchSidebar,
-    SelectTab, SendRequest, ToggleOrientation, ToggleSidebar,
+    SelectTab, SendRequest, ToggleOrientation, ToggleSidebar, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::collection::{self, Collection, Row, RowKind};
 use brusso_run::edit;
@@ -179,6 +179,9 @@ pub fn bind_actions(view: &Entity<BrussoApp>, window: AnyWindowHandle, cx: &mut 
     on_action::<Preferences>(view, window, cx, |this, _, window, cx| {
         this.open_settings(window, cx)
     });
+    on_action::<ZoomIn>(view, window, cx, |this, _, _, cx| this.zoom(1, cx));
+    on_action::<ZoomOut>(view, window, cx, |this, _, _, cx| this.zoom(-1, cx));
+    on_action::<ZoomReset>(view, window, cx, |this, _, _, cx| this.zoom(0, cx));
     on_action::<GlobalSearch>(view, window, cx, |this, _, window, cx| {
         this.open_search(window, cx)
     });
@@ -273,7 +276,7 @@ impl BrussoApp {
             }
         })];
         let settings = session.read(cx).settings.clone();
-        theme::apply(settings.dark, cx);
+        theme::apply(settings.dark, settings.zoom, cx);
         let message = session.read(cx).client_error.clone();
         let mut this = BrussoApp {
             session,
@@ -1079,7 +1082,19 @@ impl BrussoApp {
             session.settings.dark = dark;
             let _ = session.store.save_settings(&session.settings);
         });
-        theme::apply(dark, cx);
+        let zoom = self.session.read(cx).settings.zoom;
+        theme::apply(dark, zoom, cx);
+        cx.notify();
+    }
+
+    fn zoom(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, _| {
+            session.settings.zoom = session.settings.zoomed(steps);
+            let _ = session.store.save_settings(&session.settings);
+        });
+        let settings = &self.session.read(cx).settings;
+        theme::apply(settings.dark, settings.zoom, cx);
+        cx.refresh_windows();
         cx.notify();
     }
 }

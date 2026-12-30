@@ -23,6 +23,7 @@ struct Form {
     timeout: Entity<InputState>,
     proxy: Entity<InputState>,
     delay: Entity<InputState>,
+    ca_file: Entity<InputState>,
 }
 
 impl Form {
@@ -34,11 +35,13 @@ impl Form {
         let timeout_ms = number(&self.timeout);
         let runner_delay_ms = number(&self.delay);
         let proxy = self.proxy.read(cx).value().trim().to_string();
+        let ca_file = self.ca_file.read(cx).value().trim().to_string();
         let (verify_tls, cookies, scripts) = (self.verify_tls, self.cookies, self.scripts);
         self.session.update(cx, |session, cx| {
             let network = session.settings.verify_tls != verify_tls
                 || session.settings.cookies != cookies
-                || session.settings.proxy != proxy;
+                || session.settings.proxy != proxy
+                || session.settings.ca_file != ca_file;
             let settings = &mut session.settings;
             settings.verify_tls = verify_tls;
             settings.cookies = cookies;
@@ -46,6 +49,7 @@ impl Form {
             settings.timeout_ms = timeout_ms;
             settings.runner_delay_ms = runner_delay_ms;
             settings.proxy = proxy;
+            settings.ca_file = ca_file;
             if network {
                 session.rebuild_client();
             }
@@ -106,7 +110,16 @@ impl Render for Form {
             ))
             .child(text("Request timeout in ms (0: no limit)", &self.timeout))
             .child(text("Proxy URL (empty: the system's)", &self.proxy))
+            .child(text(
+                "Extra CA certificates, a PEM file (optional)",
+                &self.ca_file,
+            ))
             .child(text("Runner delay between requests in ms", &self.delay))
+            .child(
+                div()
+                    .text_color(muted)
+                    .child("Zoom: Ctrl +, Ctrl -, Ctrl 0. Response beside or below: Ctrl J."),
+            )
             .child(
                 h_flex()
                     .gap_2()
@@ -148,6 +161,7 @@ pub fn open(
     let timeout = input(settings.timeout_ms.to_string());
     let proxy = input(settings.proxy.clone());
     let delay = input(settings.runner_delay_ms.to_string());
+    let ca_file = input(settings.ca_file.clone());
     let form = cx.new(|_| Form {
         session,
         verify_tls: settings.verify_tls,
@@ -156,6 +170,7 @@ pub fn open(
         timeout,
         proxy,
         delay,
+        ca_file,
     });
     let report = std::rc::Rc::new(report);
     window.open_dialog(cx, move |dialog, _, _| {

@@ -84,10 +84,18 @@ impl Session {
         if !settings.proxy.trim().is_empty() {
             builder = builder.proxy(settings.proxy.trim());
         }
+        let ca_file = settings.ca_file.trim();
+        let mut ca_error = None;
+        if !ca_file.is_empty() {
+            match std::fs::read(ca_file) {
+                Ok(pem) => builder = builder.authorities(pem),
+                Err(error) => ca_error = Some(format!("cannot read {ca_file}: {error}")),
+            }
+        }
         match builder.build() {
             Ok(client) => {
                 self.client = Some(client);
-                self.client_error = None;
+                self.client_error = ca_error;
             }
             Err(error) => {
                 self.client = None;

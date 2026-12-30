@@ -43,6 +43,10 @@ pub struct Settings {
     /// Response below the request instead of beside it.
     pub vertical: bool,
     pub sidebar_hidden: bool,
+    /// The size of the interface in percent.
+    pub zoom: u32,
+    /// A PEM file of certificate authorities to trust besides the system's.
+    pub ca_file: String,
     /// Collections opened before, newest first.
     pub recent: Vec<PathBuf>,
     /// The environment last chosen in each collection.
@@ -63,6 +67,8 @@ impl Default for Settings {
             runner_delay_ms: 0,
             vertical: false,
             sidebar_hidden: false,
+            zoom: 100,
+            ca_file: String::new(),
             recent: Vec::new(),
             environments: BTreeMap::new(),
             global_environment: None,
@@ -70,7 +76,20 @@ impl Default for Settings {
     }
 }
 
+/// The smallest and largest zoom in percent.
+pub const ZOOM: (u32, u32) = (80, 160);
+
 impl Settings {
+    /// `zoom` moved by `steps` of 10 percent; 0 steps goes back to 100.
+    pub fn zoomed(&self, steps: i32) -> u32 {
+        if steps == 0 {
+            return 100;
+        }
+        self.zoom
+            .saturating_add_signed(steps * 10)
+            .clamp(ZOOM.0, ZOOM.1)
+    }
+
     pub fn remember(&mut self, collection: &Path) {
         self.recent.retain(|p| p != collection);
         self.recent.insert(0, collection.to_path_buf());

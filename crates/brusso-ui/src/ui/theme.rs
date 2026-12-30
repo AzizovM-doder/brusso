@@ -1,5 +1,6 @@
 //! Colors modelled on Bruno's light and dark themes.
 
+use brusso_run::config::ZOOM;
 use gpui::{rgb, App, Hsla};
 use gpui_component::{Theme, ThemeMode};
 
@@ -43,7 +44,7 @@ const DARK: Palette = Palette {
 };
 
 /// Switches the mode and lays Bruno's colors over the component theme.
-pub fn apply(dark: bool, cx: &mut App) {
+pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
     let mode = if dark {
         ThemeMode::Dark
     } else {
@@ -54,8 +55,10 @@ pub fn apply(dark: bool, cx: &mut App) {
     let p = if dark { &DARK } else { &LIGHT };
     let c = |hex: u32| -> Hsla { rgb(hex).into() };
     Theme::update(cx, |theme| {
-        theme.font_size = gpui::px(13.);
-        theme.mono_font_size = gpui::px(12.5);
+        // Everything sized in rems follows the font size.
+        let scale = zoom.clamp(ZOOM.0, ZOOM.1) as f32 / 100.;
+        theme.font_size = gpui::px(13. * scale);
+        theme.mono_font_size = gpui::px(12.5 * scale);
         theme.radius = gpui::px(4.);
         theme.radius_lg = gpui::px(6.);
         theme.shadow = false;
