@@ -182,6 +182,21 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
   дар файл кушода меистанд: `{{variable}}` истифода баред.
 - Бо server-ҳои маҳаллӣ санҷида шуд, на бо proxy-и ҳақиқии ширкат.
 
+## Ҳуҷҷати HTML
+
+Клики рост дар номи collection → **Generate docs…**, ё дар terminal:
+
+```bash
+brusso docs generate -o api.html --envs local
+```
+
+- Як саҳифаи HTML бе JavaScript: папкаҳо, request-ҳо, `docs` (Markdown),
+  params, headers, body ва examples.
+- Қимати secret variable-ҳо навишта намешавад. Header ва variable-ҳои
+  token/password/key, ки дастӣ навишта шудаанд, `********` мешаванд.
+  Body ва examples ҳамон тавре ки ҳастанд мераванд: пеш аз паҳн кардан хонед.
+- Намуди саҳифа аз Bruno фарқ дорад; дар browser санҷида нашудааст.
+
 ## `brusso run` (terminal ва CI)
 
 ```bash

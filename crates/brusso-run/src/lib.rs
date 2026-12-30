@@ -8,6 +8,7 @@ pub mod collection;
 pub mod config;
 pub mod curl;
 pub mod data;
+pub mod docs;
 pub mod draft;
 pub mod edit;
 pub mod examples;

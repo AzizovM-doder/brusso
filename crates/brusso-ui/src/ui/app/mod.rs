@@ -20,7 +20,7 @@ use gpui_component::{
 };
 
 use super::{
-    dialogs,
+    dialogs, docs,
     environments::{EnvEditor, Saved},
     network, new_request, port,
     request::{FileKind, Reload, RequestPanel, VariablesChanged},
@@ -49,6 +49,7 @@ enum Command {
     NewFolder,
     Settings,
     Network,
+    Docs,
     Run,
     Rename,
     Duplicate,
@@ -838,6 +839,7 @@ impl BrussoApp {
                 }
             }
             Command::Network => network::open(root, window, cx),
+            Command::Docs => docs::open(root, window, cx),
             Command::Run => {
                 if path.is_dir() {
                     let folder = (path != root).then_some(path);

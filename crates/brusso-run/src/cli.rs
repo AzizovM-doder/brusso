@@ -10,6 +10,7 @@ use brusso_http::Client;
 
 use crate::collection::{self, read_document, Collection};
 use crate::config::{GlobalEnvironment, Store};
+use crate::docs::DocsOptions;
 use crate::inherit::Chain;
 use crate::report::{self, ReportOptions, Status, Summary};
 use crate::{data, requests_in, run_all, Context, Progress, RunItem, RunOptions};
@@ -495,4 +496,98 @@ pub fn run(args: Vec<String>) -> i32 {
         eprintln!("brusso: {message}");
         code
     })
+}
+
+pub const DOCS_USAGE: &str = "\
+Usage: brusso docs generate [options]
+
+Writes the collection around the current folder as one HTML page.
+
+  -o, --output FILE      where to write (default: the collection's name)
+  --envs A,B             list these environments' variables
+  --all-envs             list every environment
+  --tags A,B             only requests with one of these tags
+  --exclude-tags A,B     skip requests with one of these tags
+
+Secret values are never written. Bodies, examples and documentation are
+included as they are: read the page before sharing it.
+";
+
+/// Runs with the arguments after `docs` and gives the exit code.
+pub fn docs(args: Vec<String>) -> i32 {
+    generate_docs(args).unwrap_or_else(|Failure(code, message)| {
+        eprintln!("brusso: {message}");
+        code
+    })
+}
+
+fn generate_docs(args: Vec<String>) -> Result<i32, Failure> {
+    let mut args = args.into_iter();
+    match args.next().as_deref() {
+        Some("generate") => {}
+        Some("-h" | "--help") => {
+            print!("{DOCS_USAGE}");
+            return Ok(0);
+        }
+        _ => return Err(Failure(OTHER, "use `brusso docs generate`".to_string())),
+    }
+    let mut options = DocsOptions::default();
+    let mut output: Option<PathBuf> = None;
+    let mut all_environments = false;
+    while let Some(flag) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| Failure(OTHER, format!("{flag} needs a value")))
+        };
+        let list = |text: String| -> Vec<String> {
+            text.split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        match flag.as_str() {
+            "-o" | "--output" => output = Some(value()?.into()),
+            "--envs" => options.environments = list(value()?),
+            "--all-envs" => all_environments = true,
+            "--tags" => options.tags = list(value()?),
+            "--exclude-tags" => options.exclude_tags = list(value()?),
+            "-h" | "--help" => {
+                print!("{DOCS_USAGE}");
+                return Ok(0);
+            }
+            other => return Err(Failure(OTHER, format!("unknown option {other}"))),
+        }
+    }
+    let here = std::env::current_dir().map_err(|e| Failure(OTHER, e.to_string()))?;
+    let root = collection_root(&here).ok_or_else(|| {
+        Failure(
+            NOT_IN_COLLECTION,
+            "no bruno.json or opencollection.yml here or above".to_string(),
+        )
+    })?;
+    let collection =
+        Collection::open(&root).map_err(|e| Failure(OTHER, format!("cannot open: {e}")))?;
+    if all_environments {
+        options.environments = collection
+            .environments
+            .iter()
+            .map(|e| e.name.clone())
+            .collect();
+    }
+    if let Some(missing) = options
+        .environments
+        .iter()
+        .find(|name| !collection.environments.iter().any(|e| &e.name == *name))
+    {
+        return Err(Failure(
+            NO_ENVIRONMENT,
+            format!("no environment named {missing}"),
+        ));
+    }
+    let output = output.unwrap_or_else(|| crate::docs::file_name(&collection.name).into());
+    std::fs::write(&output, crate::docs::html(&collection, &options))
+        .map_err(|e| Failure(OTHER, format!("cannot write {}: {e}", output.display())))?;
+    println!("Wrote {}", output.display());
+    Ok(0)
 }

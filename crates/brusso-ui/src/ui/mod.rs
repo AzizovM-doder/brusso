@@ -4,6 +4,7 @@ mod app;
 mod auth;
 mod code;
 mod dialogs;
+mod docs;
 mod environments;
 mod icons;
 mod multipart;
