@@ -103,6 +103,8 @@ pub struct Context {
     pub scripts: bool,
     /// Used when the request's `settings` block has no time limit.
     pub timeout_ms: u64,
+    /// Told about an event stream while it is open.
+    pub stream: Option<brusso_http::StreamListener>,
 }
 
 impl Context {
@@ -119,6 +121,7 @@ impl Context {
             state: State::default(),
             scripts: true,
             timeout_ms: 0,
+            stream: None,
         }
     }
 }
@@ -697,7 +700,8 @@ impl Context {
         }
 
         outcome.sent = Some(describe(&prepared.request, &prepared.request.headers));
-        let response = match self.client.send(&prepared.request).await {
+        let watch = self.stream.as_ref();
+        let response = match self.client.send_watched(&prepared.request, watch).await {
             Ok(response) => response,
             Err(error) => {
                 outcome.error = Some(error.to_string());

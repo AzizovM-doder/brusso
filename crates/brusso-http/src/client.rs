@@ -129,6 +129,24 @@ fn describe(error: &dyn std::error::Error) -> String {
     message
 }
 
+/// What arrives while an event stream (`text/event-stream`) is open.
+#[derive(Debug, Clone)]
+pub enum StreamEvent {
+    Opened {
+        status: u16,
+        status_text: String,
+        headers: Vec<(String, String)>,
+        url: String,
+    },
+    Data(Vec<u8>),
+}
+
+/// Told about a stream as it arrives.
+pub type StreamListener = Arc<dyn Fn(StreamEvent) + Send + Sync>;
+
+/// How much of a stream [`Response::body`] keeps.
+const MAX_STREAM_KEPT: usize = 20 * 1024 * 1024;
+
 #[derive(Clone)]
 pub struct ClientBuilder {
     timeout: Option<Duration>,
@@ -298,6 +316,16 @@ impl Client {
     }
 
     pub async fn send(&self, request: &Request) -> Result<Response, HttpError> {
+        self.send_watched(request, None).await
+    }
+
+    /// Like [`Client::send`], telling `watch` about an event stream while it
+    /// is still open. The response comes when the server ends the stream.
+    pub async fn send_watched(
+        &self,
+        request: &Request,
+        watch: Option<&StreamListener>,
+    ) -> Result<Response, HttpError> {
         let method = reqwest::Method::from_bytes(request.method.as_bytes())
             .map_err(|_| HttpError::Method(request.method.clone()))?;
         let url = url::Url::parse(&request.url).map_err(|_| HttpError::Url(request.url.clone()))?;
@@ -374,7 +402,7 @@ impl Client {
                 .and_then(|location| hop.url.join(location).ok())
                 .filter(|url| matches!(url.scheme(), "http" | "https"));
             let Some(location) = location else {
-                return finish(response, sent, redirects, started).await;
+                return finish(response, sent, redirects, started, watch).await;
             };
             if redirects.len() as u32 >= options.max_redirects {
                 return Err(HttpError::Redirects(options.max_redirects));
@@ -521,7 +549,9 @@ async fn finish(
     sent_headers: Vec<(String, String)>,
     redirects: Vec<String>,
     started: Instant,
+    watch: Option<&StreamListener>,
 ) -> Result<Response, HttpError> {
+    let mut response = response;
     let status = response.status();
     let url = response.url().to_string();
     let headers = response
@@ -533,12 +563,33 @@ async fn finish(
                 String::from_utf8_lossy(value.as_bytes()).into_owned(),
             )
         })
-        .collect();
-    let body = response.bytes().await?.to_vec();
+        .collect::<Vec<_>>();
+    let status_text = status.canonical_reason().unwrap_or_default().to_string();
+    let events = headers.iter().any(|(name, value)| {
+        name == "content-type" && value.trim_start().starts_with("text/event-stream")
+    });
+    let body = match watch.filter(|_| events) {
+        Some(watch) => {
+            watch(StreamEvent::Opened {
+                status: status.as_u16(),
+                status_text: status_text.clone(),
+                headers: headers.clone(),
+                url: url.clone(),
+            });
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await? {
+                let room = MAX_STREAM_KEPT.saturating_sub(body.len());
+                body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                watch(StreamEvent::Data(chunk.to_vec()));
+            }
+            body
+        }
+        None => response.bytes().await?.to_vec(),
+    };
 
     Ok(Response {
         status: status.as_u16(),
-        status_text: status.canonical_reason().unwrap_or_default().to_string(),
+        status_text,
         headers,
         body,
         elapsed: started.elapsed(),

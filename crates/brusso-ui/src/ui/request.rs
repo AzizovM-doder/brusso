@@ -12,7 +12,7 @@ use brusso_run::{
     examples::{self, Example},
     Outcome,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use gpui::{
     div, img, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, ClipboardItem,
@@ -32,6 +32,8 @@ use gpui_component::{
     v_flex, v_resizable, ActiveTheme as _, Disableable as _, Sizable as _,
 };
 use gpui_kit_assets::IconName;
+
+use brusso_http::{Response, StreamEvent};
 
 use super::{
     auth::{self, Kind},
@@ -116,6 +118,20 @@ struct Done {
 }
 
 /// How the response body is shown.
+/// An event stream that is still open.
+struct Live {
+    status: u16,
+    status_text: String,
+    headers: Vec<(String, String)>,
+    url: String,
+    body: Vec<u8>,
+    started: Instant,
+}
+
+/// How much of an open stream the editor shows.
+const LIVE_SHOWN: usize = 200 * 1024;
+
+/// How the response body is shown.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ResponseView {
     /// Re-indented and highlighted.
@@ -175,6 +191,7 @@ pub struct RequestPanel {
     request_tab: RequestTab,
     response_tab: ResponseTab,
     exchange: Exchange,
+    live: Option<Live>,
     response_body: Entity<EditorState>,
     response_view: ResponseView,
     /// The response image, kept so it is decoded once.
@@ -589,6 +606,7 @@ impl RequestPanel {
             request_tab,
             response_tab: ResponseTab::Response,
             exchange: Exchange::Idle,
+            live: None,
             response_body,
             response_view: ResponseView::Pretty,
             preview_image: None,
@@ -744,8 +762,15 @@ impl RequestPanel {
         cx: &mut Context<Self>,
     ) {
         let (path, doc) = (self.path.clone(), self.doc.clone());
-        let started = context
-            .and_then(|context| runner::spawn(async move { context.execute(&path, &doc).await }));
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let started = context.and_then(|mut context| {
+            context.stream = Some(Arc::new(move |event| {
+                // Nobody listens any more once the request is cancelled.
+                let _ = sender.send(event);
+            }));
+            runner::spawn(async move { context.execute(&path, &doc).await })
+        });
+        self.live = None;
         match started {
             Err(error) => {
                 let outcome = Outcome {
@@ -756,6 +781,18 @@ impl RequestPanel {
             }
             Ok(in_flight) => {
                 self.exchange = Exchange::Sending(cx.spawn_in(window, async move |this, cx| {
+                    // Ends when the request does: the sender goes with it.
+                    while let Some(event) = events.recv().await {
+                        let mut batch = vec![event];
+                        while let Ok(more) = events.try_recv() {
+                            batch.push(more);
+                        }
+                        let shown =
+                            this.update_in(cx, |this, window, cx| this.streamed(batch, window, cx));
+                        if shown.is_err() {
+                            return;
+                        }
+                    }
                     let outcome = in_flight.await.unwrap_or_else(|error| Outcome {
                         error: Some(error),
                         ..Outcome::default()
@@ -766,6 +803,80 @@ impl RequestPanel {
             }
         }
         cx.notify();
+    }
+
+    /// Shows what an open event stream has sent.
+    fn streamed(&mut self, events: Vec<StreamEvent>, window: &mut Window, cx: &mut Context<Self>) {
+        for event in events {
+            match event {
+                StreamEvent::Opened {
+                    status,
+                    status_text,
+                    headers,
+                    url,
+                } => {
+                    self.live = Some(Live {
+                        status,
+                        status_text,
+                        headers,
+                        url,
+                        body: Vec::new(),
+                        started: Instant::now(),
+                    });
+                    self.response_body.update(cx, |editor, cx| {
+                        // So that following the end keeps the view full.
+                        editor.set_scroll_beyond_last_line(Some(0), window, cx);
+                        editor.set_highlighter("text", cx);
+                        editor.set_value("", window, cx);
+                    });
+                }
+                StreamEvent::Data(data) => {
+                    if let Some(live) = &mut self.live {
+                        live.body.extend(data);
+                        // The oldest part goes when a stream runs for long.
+                        if live.body.len() > 4 * LIVE_SHOWN {
+                            live.body.drain(..live.body.len() - 2 * LIVE_SHOWN);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(live) = &self.live {
+            let tail = &live.body[live.body.len().saturating_sub(LIVE_SHOWN)..];
+            let text = String::from_utf8_lossy(tail).into_owned();
+            self.response_body.update(cx, |editor, cx| {
+                editor.set_value(text, window, cx);
+                // The newest events stay in view.
+                editor.set_scroll_y_f64(-1e12, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// Stops the request. What a stream had sent stays as the response.
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let outcome = match self.live.take() {
+            Some(live) => Outcome {
+                response: Some(Response {
+                    status: live.status,
+                    status_text: live.status_text,
+                    headers: live.headers,
+                    body: live.body,
+                    elapsed: live.started.elapsed(),
+                    url: live.url,
+                    sent_headers: Vec::new(),
+                    redirects: Vec::new(),
+                }),
+                warnings: vec!["Stopped here: the server had not ended the stream.".into()],
+                ..Outcome::default()
+            },
+            None => Outcome {
+                error: Some("request cancelled".to_string()),
+                ..Outcome::default()
+            },
+        };
+        // Replacing the exchange drops the task, which ends the request.
+        self.finish(outcome, window, cx);
     }
 
     /// Reads the variables again when the request, the environment or what
@@ -1071,6 +1182,7 @@ impl RequestPanel {
     }
 
     fn finish(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        self.live = None;
         self.remember(&outcome, cx);
         self.sent += 1;
         self.preview_image = outcome.response.as_ref().and_then(|received| {
@@ -1285,16 +1397,7 @@ impl RequestPanel {
                 .small()
                 .icon(IconName::CircleStop)
                 .tooltip("Cancel")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.exchange = Exchange::Done(Box::new(Done {
-                        outcome: Outcome {
-                            error: Some("request cancelled".to_string()),
-                            ..Outcome::default()
-                        },
-                        note: None,
-                    }));
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
         } else {
             Button::new("send")
                 .primary()
@@ -1819,7 +1922,42 @@ impl RequestPanel {
                         ),
                 )
             }
-            Exchange::Sending(_) => return pane.child(message("Sending…".into(), muted)),
+            Exchange::Sending(_) => {
+                let Some(live) = &self.live else {
+                    return pane.child(message("Sending…".into(), muted));
+                };
+                return pane
+                    .child(
+                        h_flex()
+                            .px_3()
+                            .py_1()
+                            .gap_3()
+                            .text_sm()
+                            .child(
+                                div()
+                                    .text_color(theme::status_color(live.status, dark))
+                                    .child(format!("{} {}", live.status, live.status_text)),
+                            )
+                            .child(div().flex_1().text_color(muted).child("Streaming…"))
+                            .child(
+                                Button::new("stop-stream")
+                                    .outline()
+                                    .xsmall()
+                                    .label("Stop")
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.cancel(window, cx)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .px_2()
+                            .pb_2()
+                            .child(Editor::new(&self.response_body).readonly(true).h_full()),
+                    );
+            }
             Exchange::Done(done) => done,
         };
         let outcome = &done.outcome;

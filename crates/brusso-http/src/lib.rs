@@ -13,7 +13,9 @@ mod prepare;
 mod util;
 
 pub use auth::Auth;
-pub use client::{Body, Client, ClientBuilder, HttpError, Options, Request, Response};
+pub use client::{
+    Body, Client, ClientBuilder, HttpError, Options, Request, Response, StreamEvent, StreamListener,
+};
 pub use cookies::{CookieInfo, Cookies};
 pub use interpolate::{interpolate, Interpolated, Variables};
 pub use multipart::{Part, PartData};
