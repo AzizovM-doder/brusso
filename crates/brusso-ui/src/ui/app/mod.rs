@@ -705,7 +705,7 @@ impl BrussoApp {
         }
         if self.runner.is_none() {
             let session = self.session.clone();
-            let runner = cx.new(|_| RunView::new(session));
+            let runner = cx.new(|cx| RunView::new(session, window, cx));
             cx.subscribe_in(&runner, window, |this, _, open: &Open, window, cx| {
                 this.open_file(open.0.clone(), FileKind::Request, window, cx)
             })

@@ -207,7 +207,7 @@
 
   // ---- variables ---------------------------------------------------------
   const merged = () => Object.assign({}, scopes.global, scopes.collection, scopes.env, scopes.folder,
-    scopes.request, scopes.runtime);
+    scopes.request, scopes.runtime, scopes.data);
   const interpolate = (input) => {
     if (!input) return input;
     const object = typeof input === 'object';
@@ -352,8 +352,14 @@
       setNextRequest: setNext,
       skipRequest: () => { flow.skip = true; },
       stopExecution: () => { flow.stop = true; },
-      iterationIndex: 0,
-      totalIterations: 1
+      iterationIndex: state.iterationIndex,
+      totalIterations: state.totalIterations || 1,
+      iterationData: {
+        get: (key) => clone(key === undefined ? scopes.data : scopes.data[key]),
+        has: (key) => has(scopes.data, key),
+        unset: (key) => { delete scopes.data[key]; },
+        stringify: () => JSON.stringify(scopes.data)
+      }
     },
     sendRequest,
     runRequest: async (path) => {

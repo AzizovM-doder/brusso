@@ -38,6 +38,8 @@ struct Stored {
     /// `bru.setEnvVar` changes per environment; `None` is a deleted name.
     env: std::collections::HashMap<String, Map<String, Value>>,
     collection: std::collections::HashMap<PathBuf, Map<String, Value>>,
+    /// The data row of the runner's current iteration.
+    data: Map<String, Value>,
 }
 
 /// Records what `after` changed compared to `before`; `null` marks a removal.
@@ -78,6 +80,11 @@ impl State {
         *self.lock() = Stored::default();
     }
 
+    /// Sets the data row that runner requests see.
+    pub(crate) fn set_data(&self, data: Map<String, Value>) {
+        self.lock().data = data;
+    }
+
     pub fn runtime_vars(&self) -> Map<String, Value> {
         self.lock().runtime.clone()
     }
@@ -105,6 +112,8 @@ pub struct Context {
     pub timeout_ms: u64,
     /// Told about an event stream while it is open.
     pub stream: Option<brusso_http::StreamListener>,
+    /// The runner's iteration and how many there are; `None` outside it.
+    pub iteration: Option<(usize, usize)>,
 }
 
 impl Context {
@@ -122,6 +131,7 @@ impl Context {
             scripts: true,
             timeout_ms: 0,
             stream: None,
+            iteration: None,
         }
     }
 }
@@ -235,6 +245,10 @@ fn scopes(context: &Context, chain: &Chain, request: &Document) -> Scopes {
         folder: pairs(chain.folders.iter().flat_map(|d| enabled(d.request_vars()))),
         request: pairs(enabled(request.request_vars())),
         runtime: stored.runtime.clone(),
+        data: context
+            .iteration
+            .map(|_| stored.data.clone())
+            .unwrap_or_default(),
         process_env: pairs(context.root.iter().flat_map(|r| collection::dotenv(r))),
     }
 }
@@ -245,6 +259,9 @@ fn remember(context: &Context, before: &Scopes, after: &Scopes) {
     let root = context.root.clone().unwrap_or_default();
     let mut stored = context.state.lock();
     stored.runtime = after.runtime.clone();
+    if context.iteration.is_some() {
+        stored.data = after.data.clone();
+    }
     record(
         stored.global.entry("").or_default(),
         &before.global,
@@ -271,6 +288,7 @@ fn variables(scopes: &Scopes) -> Variables {
         &scopes.folder,
         &scopes.request,
         &scopes.runtime,
+        &scopes.data,
     ] {
         all.extend(scope.iter().map(|(n, v)| (n.clone(), text_of(v))));
     }
@@ -327,7 +345,7 @@ fn script_request(context: &Context, doc: &Document) -> ScriptRequest {
         auth_mode: doc.auth_mode().to_string(),
         timeout: settings.timeout_ms.unwrap_or(context.timeout_ms),
         max_redirects: settings.max_redirects.unwrap_or(5),
-        tags: Vec::new(),
+        tags: doc.tags(),
         path_params: enabled(doc.path_params())
             .map(|(name, value)| PathParam { name, value })
             .collect(),
@@ -719,7 +737,13 @@ impl Context {
                 .map(|r| r.display().to_string())
                 .unwrap_or_default(),
             cookies: self.client.cookies_for(effective.url().unwrap_or_default()),
-            execution_mode: "standalone".to_string(),
+            execution_mode: match self.iteration {
+                Some(_) => "runner",
+                None => "standalone",
+            }
+            .to_string(),
+            iteration_index: self.iteration.map_or(0, |i| i.0),
+            total_iterations: self.iteration.map_or(1, |i| i.1),
             assertions: Vec::new(),
         };
 

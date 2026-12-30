@@ -76,7 +76,10 @@ cargo build --release -p brusso-ui
   дар дарахт), ҷустуҷӯ, tab-ҳо.
 - Таҳрири environment ва secret variable-ҳо.
 - **Runner**: ҳама request-ҳои collection ё folder, бо натиҷаи тестҳо,
-  `setNextRequest`, `skipRequest`, `stopExecution`.
+  `setNextRequest`, `skipRequest`, `stopExecution`; data file (CSV ё JSON),
+  шумораи iteration, ҳисоботи JSON, JUnit ва HTML (**Save report**). Равзанаи
+  интихоби файл барои **Save report** ва **Browse…** санҷида нашудааст;
+  роҳи data file-ро дастӣ низ навиштан мумкин.
 
 **Import ва export** (менюи `⋮` дар паҳлӯи **Collections**)
 
@@ -165,6 +168,33 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 | `Alt+Shift+F` | Prettify |
 | `Ctrl+,` | Settings |
 
+## `brusso run` (terminal ва CI)
+
+```bash
+cd my-collection
+brusso run --env local --csv-file-path users.csv --reporter-junit report.xml
+brusso run users -r --bail --reporter-html report.html
+```
+
+- Option-ҳо мисли `bru run`: `--env`, `--env-var`, `--global-env`, `-r`,
+  `--csv-file-path`, `--json-file-path`, `--iteration-count`, `--delay`,
+  `--bail`, `--tags`, `--exclude-tags`, `--tests-only`, `--insecure`,
+  `--disable-cookies`, `--noproxy`, `--reporter-json/junit/html`,
+  `--reporter-skip-…`. Ҳама: `brusso run --help`.
+- Exit code: `0` ҳама гузашт, `1` request, assertion ё test афтод.
+- Дар script: `bru.runner.iterationData.get/has/unset`, `iterationIndex`,
+  `totalIterations`. Қимати data file аз дигар variable-ҳо боло аст.
+- Ҳисобот secret variable-ҳо, қиматҳои `.env` ва header-ҳои
+  `Authorization`/`Cookie`-ро бо `********` мепӯшонад (Bruno header-ҳоро
+  намепӯшонад). Body-и response метавонад token дошта бошад: пеш аз паҳн
+  кардан санҷед ё `--reporter-skip-body` диҳед.
+- Secret-ҳое, ки дар барнома нигоҳ дошта шудаанд, истифода мешаванд; дар CI
+  онҳоро бо `--env-var name=value` диҳед.
+- Дар CI бе вобастагиҳои графикӣ: `cargo build --release -p brusso-run`
+  (`target/release/brusso-cli run …`).
+- Ҳанӯз нест: `--parallel`, `--client-cert-config`, `--cacert`, `--env-file`.
+  Формати ҳисоботҳо ба Bruno наздик аст, вале айнан як нест.
+
 ## Script, Assert, Tests
 
 - Объектҳо: `bru`, `req`, `res`, `test`, `expect`, `assert` (chai), `console`.
@@ -237,7 +267,6 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 
 - Import аз Insomnia ва WSDL; Git дар UI.
 - Client certificate ва proxy-и алоҳидаи collection.
-- Runner: iteration бо CSV/JSON ва ҳисобот; CLI.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
 

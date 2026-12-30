@@ -89,6 +89,18 @@ impl Document {
         }
     }
 
+    /// `meta.tags`.
+    pub fn tags(&self) -> Vec<String> {
+        self.entries("meta")
+            .iter()
+            .filter(|e| e.enabled && e.key == "tags")
+            .flat_map(|e| match &e.value {
+                crate::Value::List(tags) => tags.clone(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
     pub fn url(&self) -> Option<&str> {
         self.method_field("url")
     }

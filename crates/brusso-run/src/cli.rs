@@ -1,0 +1,490 @@
+//! `brusso run`: the collection runner on the command line. The options and
+//! exit codes follow `bru run`.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use brusso_bru::{Environment, KeyValue};
+use brusso_http::Client;
+
+use crate::collection::{self, read_document, Collection};
+use crate::config::{GlobalEnvironment, Store};
+use crate::inherit::Chain;
+use crate::report::{self, ReportOptions, Status, Summary};
+use crate::{data, requests_in, run_all, Context, Progress, RunItem, RunOptions};
+
+pub const USAGE: &str = "\
+Usage: brusso run [files or folders] [options]
+
+Without paths, every request of the collection around the current folder runs.
+A folder runs its own requests; add -r for the folders inside it.
+
+  --env NAME                 environment of the collection
+  --env-var NAME=VALUE       set or replace a variable (repeatable)
+  --global-env NAME          global environment saved in Brusso
+  --global-env-var NAME=VALUE
+  -r                         include folders inside the given folders
+  --csv-file-path FILE       one iteration per row
+  --json-file-path FILE      one iteration per object of an array
+  --iteration-count N        run N times
+  --delay MS                 pause between requests
+  --bail                     stop at the first failure
+  --tags A,B                 only requests with one of these tags
+  --exclude-tags A,B         skip requests with one of these tags
+  --tests-only               only requests with tests or assertions
+  --insecure                 do not check TLS certificates
+  --disable-cookies          neither keep nor send cookies
+  --noproxy                  ignore the system proxy
+  --reporter-json FILE       write a JSON report
+  --reporter-junit FILE      write a JUnit XML report
+  --reporter-html FILE       write an HTML report
+  --reporter-skip-all-headers
+  --reporter-skip-headers NAME [NAME...]
+  --reporter-skip-request-body
+  --reporter-skip-response-body
+  --reporter-skip-body
+
+Exit code: 0 all passed, 1 a request, assertion or test failed.
+";
+
+const FAILED: i32 = 1;
+const NO_OUTPUT_DIR: i32 = 2;
+const NOT_IN_COLLECTION: i32 = 4;
+const NOT_FOUND: i32 = 5;
+const NO_ENVIRONMENT: i32 = 6;
+const BAD_OVERRIDE: i32 = 8;
+const BAD_DATA: i32 = 10;
+const NO_GLOBAL_ENVIRONMENT: i32 = 13;
+const OTHER: i32 = 255;
+
+#[derive(Debug, Default)]
+struct Args {
+    paths: Vec<PathBuf>,
+    env: Option<String>,
+    env_vars: Vec<(String, String)>,
+    global_env: Option<String>,
+    global_env_vars: Vec<(String, String)>,
+    recursive: bool,
+    data: Option<PathBuf>,
+    iterations: usize,
+    delay: Duration,
+    bail: bool,
+    tags: Vec<String>,
+    exclude_tags: Vec<String>,
+    tests_only: bool,
+    insecure: bool,
+    disable_cookies: bool,
+    no_proxy: bool,
+    reporter_json: Option<PathBuf>,
+    reporter_junit: Option<PathBuf>,
+    reporter_html: Option<PathBuf>,
+    report: ReportOptions,
+    help: bool,
+}
+
+/// Why the run cannot go on, and the exit code that says so.
+struct Failure(i32, String);
+
+fn pair(text: &str) -> Result<(String, String), Failure> {
+    match text.split_once('=') {
+        Some((name, value)) if !name.is_empty() => Ok((name.to_string(), value.to_string())),
+        _ => Err(Failure(BAD_OVERRIDE, format!("use NAME=VALUE, not {text}"))),
+    }
+}
+
+fn parse(args: Vec<String>) -> Result<Args, Failure> {
+    let mut parsed = Args::default();
+    let mut args = args.into_iter().peekable();
+    while let Some(arg) = args.next() {
+        // `--name=value` is the same as `--name value`.
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag.to_string(), Some(value.into())),
+            _ => (arg.clone(), None),
+        };
+        let mut inline: Option<String> = inline;
+        let mut value = || {
+            inline
+                .take()
+                .or_else(|| args.next())
+                .ok_or_else(|| Failure(OTHER, format!("{flag} needs a value")))
+        };
+        let number = |text: String| {
+            text.parse::<u64>()
+                .map_err(|_| Failure(OTHER, format!("{flag} needs a number, not {text}")))
+        };
+        let list = |text: String| -> Vec<String> {
+            text.split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        match flag.as_str() {
+            "-h" | "--help" => parsed.help = true,
+            "-r" => parsed.recursive = true,
+            "--env" => parsed.env = Some(value()?),
+            "--env-var" => parsed.env_vars.push(pair(&value()?)?),
+            "--global-env" => parsed.global_env = Some(value()?),
+            "--global-env-var" => parsed.global_env_vars.push(pair(&value()?)?),
+            "--csv-file-path" | "--json-file-path" => {
+                if parsed.data.is_some() {
+                    return Err(Failure(OTHER, "give one data file".to_string()));
+                }
+                parsed.data = Some(value()?.into());
+            }
+            "--iteration-count" => parsed.iterations = number(value()?)? as usize,
+            "--delay" => parsed.delay = Duration::from_millis(number(value()?)?),
+            "--bail" => parsed.bail = true,
+            "--tags" => parsed.tags = list(value()?),
+            "--exclude-tags" => parsed.exclude_tags = list(value()?),
+            "--tests-only" => parsed.tests_only = true,
+            "--insecure" => parsed.insecure = true,
+            "--disable-cookies" => parsed.disable_cookies = true,
+            "--noproxy" => parsed.no_proxy = true,
+            "--reporter-json" => parsed.reporter_json = Some(value()?.into()),
+            "--reporter-junit" => parsed.reporter_junit = Some(value()?.into()),
+            "--reporter-html" => parsed.reporter_html = Some(value()?.into()),
+            "--reporter-skip-all-headers" => parsed.report.skip_all_headers = true,
+            "--reporter-skip-headers" => {
+                parsed.report.skip_headers.push(value()?);
+                while args.peek().is_some_and(|a| !a.starts_with('-')) {
+                    parsed.report.skip_headers.extend(args.next());
+                }
+            }
+            "--reporter-skip-request-body" => parsed.report.skip_request_body = true,
+            "--reporter-skip-response-body" => parsed.report.skip_response_body = true,
+            "--reporter-skip-body" => {
+                parsed.report.skip_request_body = true;
+                parsed.report.skip_response_body = true;
+            }
+            other if other.starts_with('-') => {
+                return Err(Failure(OTHER, format!("unknown option {other}")));
+            }
+            _ => parsed.paths.push(arg.into()),
+        }
+    }
+    Ok(parsed)
+}
+
+fn collection_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .find(|folder| {
+            folder.join("bruno.json").is_file() || folder.join("opencollection.yml").is_file()
+        })
+        .map(Path::to_path_buf)
+}
+
+/// The requests the paths name, in the order given.
+fn select(
+    collection: &Collection,
+    paths: &[PathBuf],
+    recursive: bool,
+) -> Result<Vec<RunItem>, Failure> {
+    let all = requests_in(&collection.items, None);
+    if paths.is_empty() {
+        return Ok(all);
+    }
+    let mut selected = Vec::new();
+    for path in paths {
+        let full = path
+            .canonicalize()
+            .map_err(|_| Failure(NOT_FOUND, format!("not found: {}", path.display())))?;
+        let before = selected.len();
+        if full.is_dir() {
+            selected.extend(
+                all.iter()
+                    .filter(|item| {
+                        item.path.starts_with(&full)
+                            && (recursive || item.path.parent() == Some(full.as_path()))
+                    })
+                    .cloned(),
+            );
+        } else {
+            selected.extend(all.iter().filter(|item| item.path == full).cloned());
+            if selected.len() == before {
+                return Err(Failure(
+                    NOT_FOUND,
+                    format!("not an HTTP request of this collection: {}", path.display()),
+                ));
+            }
+        }
+    }
+    Ok(selected)
+}
+
+/// Keeps the items that the tag and test filters let through.
+fn filtered(root: &Path, items: Vec<RunItem>, args: &Args) -> Vec<RunItem> {
+    if args.tags.is_empty() && args.exclude_tags.is_empty() && !args.tests_only {
+        return items;
+    }
+    items
+        .into_iter()
+        .filter(|item| {
+            // A broken file stays, so that the run reports it.
+            let Ok(doc) = read_document(&item.path) else {
+                return true;
+            };
+            let chain = Chain::load(root, &item.path);
+            let mut tags = doc.tags();
+            tags.extend(chain.folders.iter().flat_map(|d| d.tags()));
+            let tagged = |list: &[String]| tags.iter().any(|t| list.contains(t));
+            if !args.tags.is_empty() && !tagged(&args.tags) {
+                return false;
+            }
+            if tagged(&args.exclude_tags) {
+                return false;
+            }
+            let has_tests = doc.assertions().iter().any(|a| a.enabled)
+                || !doc.tests().trim().is_empty()
+                || doc.pre_request_script().contains("test(")
+                || doc.post_response_script().contains("test(");
+            !args.tests_only || has_tests
+        })
+        .collect()
+}
+
+fn replace(list: &mut Vec<(String, String)>, name: &str, value: &str) {
+    list.retain(|(n, _)| n != name);
+    list.push((name.to_string(), value.to_string()));
+}
+
+/// The context of the run, and the secrets given on the command line, which
+/// reports must not show either.
+fn context(
+    collection: &Collection,
+    store: &Store,
+    args: &Args,
+) -> Result<(Context, Vec<String>), Failure> {
+    let mut builder = Client::builder()
+        .verify_tls(!args.insecure)
+        .cookies(!args.disable_cookies);
+    if args.no_proxy {
+        builder = builder.no_proxy();
+    }
+    let client = builder
+        .build()
+        .map_err(|e| Failure(OTHER, format!("cannot create the HTTP client: {e}")))?;
+    let mut context = Context::new(client);
+    context.root = Some(collection.root.clone());
+    context.collection_name = collection.name.clone();
+
+    let mut environment = Environment::default();
+    let mut secret_values = Vec::new();
+    if let Some(name) = &args.env {
+        let resolved = collection::resolve_environment(&collection.environments, name)
+            .ok_or_else(|| Failure(NO_ENVIRONMENT, format!("no environment named {name}")))?;
+        context.env_name = Some(name.clone());
+        environment = resolved.environment;
+        // Secret values saved by the desktop application, parents first.
+        let saved = store.secrets();
+        for link in resolved.chain.iter().rev() {
+            let values = saved.get(&collection.root).and_then(|c| c.get(link));
+            for (name, value) in values.into_iter().flatten() {
+                if environment
+                    .secrets
+                    .iter()
+                    .any(|s| s.enabled && s.name == *name)
+                {
+                    replace(&mut context.secrets, name, value);
+                }
+            }
+        }
+    }
+    for (name, value) in &args.env_vars {
+        if environment.secrets.iter().any(|s| s.name == *name) {
+            secret_values.push(value.clone());
+        }
+        context.secrets.retain(|(n, _)| n != name);
+        environment.variables.retain(|v| v.name != *name);
+        environment.variables.push(KeyValue {
+            name: name.clone(),
+            value: value.clone(),
+            enabled: true,
+        });
+    }
+    context.environment = Some(environment);
+
+    if let Some(name) = &args.global_env {
+        let globals = store.globals();
+        context.global = globals
+            .iter()
+            .find(|g| g.name == *name)
+            .map(GlobalEnvironment::values)
+            .ok_or_else(|| {
+                Failure(
+                    NO_GLOBAL_ENVIRONMENT,
+                    format!("no global environment named {name}"),
+                )
+            })?;
+    }
+    for (name, value) in &args.global_env_vars {
+        replace(&mut context.global, name, value);
+    }
+
+    Ok((context, secret_values))
+}
+
+fn line(progress: &Progress, masking: &ReportOptions) -> String {
+    let outcome = &progress.outcome;
+    let status = Status::of(progress);
+    let mark = match status {
+        Status::Pass => "✓",
+        Status::Fail | Status::Error => "✕",
+        Status::Skipped => "-",
+    };
+    let answer = match &outcome.response {
+        Some(r) => format!("{} {}, {} ms", r.status, r.status_text, r.elapsed_ms()),
+        None if outcome.skipped => "skipped".to_string(),
+        None => "no response".to_string(),
+    };
+    let mut text = format!("{mark} {} ({answer})", progress.item.name);
+    for message in outcome.error.iter().chain(&outcome.script_errors) {
+        text.push_str(&format!("\n    {message}"));
+    }
+    for result in outcome.results() {
+        let mark = if result.passed() { "✓" } else { "✕" };
+        text.push_str(&format!("\n    {mark} {}", result.description));
+        if let Some(error) = &result.error {
+            text.push_str(&format!(": {error}"));
+        }
+    }
+    masking.mask(&text)
+}
+
+fn print_summary(summary: Summary, iterations: usize) {
+    let row = |name: &str, total: usize, passed: usize, failed: usize| {
+        println!("{name:<11} {passed} passed, {failed} failed, {total} total");
+    };
+    println!();
+    if iterations > 1 {
+        println!("Iterations  {iterations}");
+    }
+    let requests = summary.requests;
+    row("Requests", requests.total, requests.passed, requests.failed);
+    if summary.skipped > 0 {
+        println!("Skipped     {}", summary.skipped);
+    }
+    row(
+        "Assertions",
+        summary.assertions.total,
+        summary.assertions.passed,
+        summary.assertions.failed,
+    );
+    row(
+        "Tests",
+        summary.tests.total,
+        summary.tests.passed,
+        summary.tests.failed,
+    );
+}
+
+fn execute(args: Args) -> Result<i32, Failure> {
+    let here = match args.paths.first() {
+        Some(first) => first
+            .canonicalize()
+            .map_err(|_| Failure(NOT_FOUND, format!("not found: {}", first.display())))?,
+        None => std::env::current_dir().map_err(|e| Failure(OTHER, e.to_string()))?,
+    };
+    let root = collection_root(&here).ok_or_else(|| {
+        Failure(
+            NOT_IN_COLLECTION,
+            "no bruno.json or opencollection.yml here or above".to_string(),
+        )
+    })?;
+    let collection =
+        Collection::open(&root).map_err(|e| Failure(OTHER, format!("cannot open: {e}")))?;
+
+    // Checked before the run, so that a long run is not lost to a typo.
+    let reports = [
+        &args.reporter_json,
+        &args.reporter_junit,
+        &args.reporter_html,
+    ];
+    for path in reports.into_iter().flatten() {
+        let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+        if folder.is_some_and(|f| !f.is_dir()) {
+            return Err(Failure(
+                NO_OUTPUT_DIR,
+                format!("the folder of {} does not exist", path.display()),
+            ));
+        }
+    }
+
+    let rows = match &args.data {
+        Some(path) => data::load(path).map_err(|e| Failure(BAD_DATA, e))?,
+        None => Vec::new(),
+    };
+    let items = select(&collection, &args.paths, args.recursive)?;
+    let items = filtered(&collection.root, items, &args);
+    if items.is_empty() {
+        println!("No requests to run.");
+    }
+    let (context, secrets) = context(&collection, &Store::user(), &args)?;
+    let mut masking = args.report.clone();
+    masking.secrets = ReportOptions::for_context(&context).secrets;
+    masking.secrets.extend(secrets);
+    let options = RunOptions {
+        delay: args.delay,
+        bail: args.bail,
+        iterations: args.iterations,
+        data: rows,
+    };
+    let iterations = options.total_iterations();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .map_err(|e| Failure(OTHER, format!("cannot start the runtime: {e}")))?;
+    let mut results: Vec<Progress> = Vec::new();
+    let cancel = AtomicBool::new(false);
+    runtime.block_on(run_all(&context, &items, &options, &cancel, |progress| {
+        let new_iteration = results
+            .last()
+            .is_none_or(|last| last.iteration != progress.iteration);
+        if iterations > 1 && new_iteration {
+            println!("\nIteration {}", progress.iteration + 1);
+        }
+        for log in &progress.outcome.logs {
+            println!("    {}", masking.mask(&log.text));
+        }
+        println!("{}", line(&progress, &masking));
+        results.push(progress);
+    }));
+
+    let summary = Summary::of(&results);
+    print_summary(summary, iterations);
+
+    let root = &collection.root;
+    type Render = fn(&[Progress], &Path, &ReportOptions) -> String;
+    let outputs: [(&Option<PathBuf>, Render); 3] = [
+        (&args.reporter_json, report::json),
+        (&args.reporter_junit, report::junit),
+        (&args.reporter_html, report::html),
+    ];
+    for (path, render) in outputs {
+        if let Some(path) = path {
+            std::fs::write(path, render(&results, root, &masking))
+                .map_err(|e| Failure(OTHER, format!("cannot write {}: {e}", path.display())))?;
+            println!("Wrote {}", path.display());
+        }
+    }
+    Ok(if summary.passed() { 0 } else { FAILED })
+}
+
+/// Runs with the arguments after `run` and gives the exit code.
+pub fn run(args: Vec<String>) -> i32 {
+    let result = parse(args).and_then(|args| {
+        if args.help {
+            print!("{USAGE}");
+            return Ok(0);
+        }
+        execute(args)
+    });
+    result.unwrap_or_else(|Failure(code, message)| {
+        eprintln!("brusso: {message}");
+        code
+    })
+}

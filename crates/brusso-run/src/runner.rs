@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value};
 
 use crate::collection::{read_document, Item};
 use crate::exec::{Context, Outcome};
@@ -23,6 +25,20 @@ pub struct RunOptions {
     pub delay: Duration,
     /// Stop at the first failure.
     pub bail: bool,
+    /// How many times to run; 0 and 1 both run once. Ignored with `data`.
+    pub iterations: usize,
+    /// One iteration per row; a row's values are variables.
+    pub data: Vec<Map<String, Value>>,
+}
+
+impl RunOptions {
+    pub fn total_iterations(&self) -> usize {
+        if self.data.is_empty() {
+            self.iterations.max(1)
+        } else {
+            self.data.len()
+        }
+    }
 }
 
 /// Sent after every request.
@@ -30,6 +46,10 @@ pub struct RunOptions {
 pub struct Progress {
     pub item: RunItem,
     pub outcome: Outcome,
+    /// Counted from 0.
+    pub iteration: usize,
+    /// How long the request took, scripts included.
+    pub duration: Duration,
 }
 
 /// The HTTP requests under `items`, in sidebar order. With `folder`, only
@@ -57,7 +77,8 @@ fn collect(items: &[Item], folder: Option<&Path>, found: &mut Vec<RunItem>) {
     }
 }
 
-/// Runs `items` until the end, a script stops the run, or `cancel` is set.
+/// Runs `items`, once per iteration, until the end, a script stops the run, or
+/// `cancel` is set.
 pub async fn run_all(
     context: &Context,
     items: &[RunItem],
@@ -65,38 +86,53 @@ pub async fn run_all(
     cancel: &AtomicBool,
     mut report: impl FnMut(Progress) + Send,
 ) {
-    let mut index = 0;
-    for step in 0..MAX_STEPS {
-        let Some(item) = items.get(index) else { break };
-        if cancel.load(Ordering::Relaxed) {
-            break;
+    let total = options.total_iterations();
+    let mut context = context.clone();
+    let mut first = true;
+    'run: for iteration in 0..total {
+        context.iteration = Some((iteration, total));
+        context
+            .state
+            .set_data(options.data.get(iteration).cloned().unwrap_or_default());
+        let mut index = 0;
+        for _ in 0..MAX_STEPS {
+            let Some(item) = items.get(index) else { break };
+            if cancel.load(Ordering::Relaxed) {
+                break 'run;
+            }
+            if !first && !options.delay.is_zero() {
+                tokio::time::sleep(options.delay).await;
+            }
+            first = false;
+            let started = Instant::now();
+            let outcome = match read_document(&item.path) {
+                Ok(document) => context.execute(&item.path, &document).await,
+                Err(error) => Outcome {
+                    error: Some(error),
+                    ..Outcome::default()
+                },
+            };
+            let next = outcome.next.clone();
+            let stop = outcome.stop || (options.bail && !outcome.passed());
+            report(Progress {
+                item: item.clone(),
+                outcome,
+                iteration,
+                duration: started.elapsed(),
+            });
+            if stop {
+                break 'run;
+            }
+            index = match next {
+                None => index + 1,
+                // `setNextRequest(null)` ends this iteration.
+                Some(None) => break,
+                Some(Some(name)) => match items.iter().position(|i| i.name == name) {
+                    Some(found) => found,
+                    None => break,
+                },
+            };
         }
-        if step > 0 && !options.delay.is_zero() {
-            tokio::time::sleep(options.delay).await;
-        }
-        let outcome = match read_document(&item.path) {
-            Ok(document) => context.execute(&item.path, &document).await,
-            Err(error) => Outcome {
-                error: Some(error),
-                ..Outcome::default()
-            },
-        };
-        let next = outcome.next.clone();
-        let stop = outcome.stop || (options.bail && !outcome.passed());
-        report(Progress {
-            item: item.clone(),
-            outcome,
-        });
-        if stop {
-            break;
-        }
-        index = match next {
-            None => index + 1,
-            Some(None) => break,
-            Some(Some(name)) => match items.iter().position(|i| i.name == name) {
-                Some(found) => found,
-                None => break,
-            },
-        };
     }
+    context.state.set_data(Map::new());
 }

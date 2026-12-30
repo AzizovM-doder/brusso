@@ -60,6 +60,9 @@ pub struct Scopes {
     pub request: Map<String, Value>,
     pub runtime: Map<String, Value>,
     pub process_env: Map<String, Value>,
+    /// The row of the runner's data file for this iteration. It wins over
+    /// every other scope.
+    pub data: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -111,6 +114,9 @@ pub struct Input {
     pub cookies: Option<String>,
     /// `runner` or `standalone`.
     pub execution_mode: String,
+    /// The runner's iteration, counted from 0.
+    pub iteration_index: usize,
+    pub total_iterations: usize,
     /// Results of the `assert` block, for `bru.getAssertionResults`.
     pub assertions: Vec<TestResult>,
 }

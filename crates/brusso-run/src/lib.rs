@@ -2,10 +2,12 @@
 //! inherited settings, scripts, sending, tests and the collection runner.
 //! There is no user interface here.
 
+pub mod cli;
 pub mod codegen;
 pub mod collection;
 pub mod config;
 pub mod curl;
+pub mod data;
 pub mod draft;
 pub mod edit;
 pub mod examples;
@@ -15,6 +17,7 @@ pub mod graphql;
 pub mod inherit;
 pub mod port;
 pub mod protocols;
+pub mod report;
 mod runner;
 pub mod save;
 pub mod yml;
