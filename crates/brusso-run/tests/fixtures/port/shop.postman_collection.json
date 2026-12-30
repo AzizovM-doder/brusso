@@ -1,0 +1,18 @@
+{
+  "info": { "name": "Shop API", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json", "description": "The shop." },
+  "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token}}" }] },
+  "variable": [{ "key": "host", "value": "https://shop.test" }],
+  "event": [{ "listen": "prerequest", "script": { "exec": ["pm.variables.set('t', 1);"] } }],
+  "item": [
+    { "name": "Users", "item": [
+      { "name": "Get user", "request": { "method": "GET", "url": { "raw": "{{host}}/users/:id?full=1", "host": ["{{host}}"], "path": ["users", ":id"], "query": [{ "key": "full", "value": "1" }, { "key": "debug", "value": "x", "disabled": true }], "variable": [{ "key": "id", "value": "7" }] }, "header": [{ "key": "Accept", "value": "application/json" }, { "key": "X-Off", "value": "n", "disabled": true }] },
+        "event": [{ "listen": "test", "script": { "exec": ["pm.test(\"ok\", function () {", "  pm.response.to.have.status(200);", "  pm.environment.set(\"id\", pm.response.json().id);", "});"] } }],
+        "response": [{ "name": "ok", "code": 200 }] },
+      { "name": "Create user", "request": { "method": "POST", "url": "{{host}}/users", "body": { "mode": "raw", "raw": "{\n  \"name\": \"{{name}}\"\n}", "options": { "raw": { "language": "json" } } }, "auth": { "type": "basic", "basic": [{ "key": "username", "value": "u" }, { "key": "password", "value": "p" }] } } },
+      { "name": "Create user", "request": { "method": "PUT", "url": "{{host}}/users", "body": { "mode": "urlencoded", "urlencoded": [{ "key": "a", "value": "1" }, { "key": "b", "value": "2", "disabled": true }] }, "auth": { "type": "noauth" } } }
+    ] },
+    { "name": "Upload", "request": { "method": "POST", "url": "{{host}}/files", "body": { "mode": "formdata", "formdata": [{ "key": "title", "value": "x", "type": "text" }, { "key": "file", "type": "file", "src": "a.png", "contentType": "image/png" }] }, "auth": { "type": "apikey", "apikey": [{ "key": "key", "value": "X-Key" }, { "key": "value", "value": "v" }, { "key": "in", "value": "query" }] } } },
+    { "name": "Search", "request": { "method": "POST", "url": "{{host}}/graphql", "body": { "mode": "graphql", "graphql": { "query": "query { users { id } }", "variables": "{\"a\": 1}" } } } },
+    { "name": "../evil", "protocolProfileBehavior": { "disableUrlEncoding": true, "followRedirects": false }, "request": { "method": "PURGE", "url": "{{host}}/cache", "header": "A: 1\nB: two: three", "auth": { "type": "oauth2", "oauth2": [{ "key": "grant_type", "value": "password_credentials" }, { "key": "accessTokenUrl", "value": "https://shop.test/token" }, { "key": "username", "value": "u" }, { "key": "password", "value": "p" }, { "key": "clientId", "value": "c" }, { "key": "addTokenTo", "value": "header" }] } } }
+  ]
+}

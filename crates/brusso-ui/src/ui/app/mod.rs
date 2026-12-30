@@ -22,7 +22,7 @@ use gpui_component::{
 use super::{
     dialogs,
     environments::{EnvEditor, Saved},
-    new_request,
+    new_request, port,
     request::{FileKind, Reload, RequestPanel},
     run_view::{Open, RunView},
     session::Session,
@@ -488,6 +488,51 @@ impl BrussoApp {
                 });
             },
         );
+    }
+
+    fn import_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        port::import(self.root(), window, cx, move |done, window, cx| {
+            this.update(cx, |this, cx| this.ported(done, window, cx));
+        });
+    }
+
+    fn export_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(collection) = &self.collection else {
+            return;
+        };
+        let (root, name) = (collection.root.clone(), collection.name.clone());
+        // Unsaved edits are not in the files that are read.
+        if !self.unsaved_names(cx).is_empty() {
+            self.message = Some("Save the edited tabs before exporting.".to_string());
+            cx.notify();
+            return;
+        }
+        let this = cx.entity();
+        port::export(root, name, window, cx, move |done, window, cx| {
+            this.update(cx, |this, cx| this.ported(done, window, cx));
+        });
+    }
+
+    fn ported(&mut self, done: port::Done, _: &mut Window, cx: &mut Context<Self>) {
+        match done {
+            port::Done::Collection(folder, note) => {
+                self.open_collection(folder.clone(), cx);
+                let opened = self.root() == folder.canonicalize().ok();
+                self.message = match (opened, note) {
+                    (true, note) => note,
+                    (false, _) => Some(format!(
+                        "Imported into {}. Save your tabs, then open it.",
+                        folder.display()
+                    )),
+                };
+            }
+            port::Done::Note(note) => {
+                self.refresh(cx);
+                self.message = Some(note);
+            }
+        }
+        cx.notify();
     }
 
     fn select_environment(&mut self, index: Option<usize>, cx: &mut Context<Self>) {

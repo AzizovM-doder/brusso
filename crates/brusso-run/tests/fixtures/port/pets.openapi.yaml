@@ -1,0 +1,82 @@
+openapi: 3.0.3
+info:
+  title: Pets
+  version: "1"
+  description: A pet store.
+servers:
+  - url: https://pets.test/{v}
+    description: Live
+    variables:
+      v:
+        default: v2
+security:
+  - bearer: []
+paths:
+  /pets/{petId}:
+    parameters:
+      - name: petId
+        in: path
+        required: true
+        schema: { type: integer, example: 5 }
+    get:
+      summary: Get a pet
+      tags: [pets]
+      parameters:
+        - $ref: "#/components/parameters/Verbose"
+        - { name: X-Trace, in: header, required: true, schema: { type: string } }
+        - { name: session, in: cookie, schema: { type: string } }
+      responses:
+        200: { description: OK }
+    delete:
+      operationId: removePet
+      tags: [pets]
+      security: []
+      responses:
+        "204": { description: gone }
+  /pets:
+    post:
+      summary: Add a pet
+      tags: [pets]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Pet" }
+      security:
+        - key: []
+      responses: {}
+  /login:
+    post:
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                user: { type: string }
+                pass: { type: string }
+      responses: {}
+  /photos:
+    post:
+      summary: Send photo
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+                photo: { type: string, format: binary }
+      responses: {}
+components:
+  parameters:
+    Verbose: { name: verbose, in: query, schema: { type: boolean, default: true } }
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+    key: { type: apiKey, in: header, name: X-Api-Key }
+  schemas:
+    Pet:
+      type: object
+      properties:
+        name: { type: string, example: Rex }
+        tags: { type: array, items: { type: string } }
+        parent: { $ref: "#/components/schemas/Pet" }

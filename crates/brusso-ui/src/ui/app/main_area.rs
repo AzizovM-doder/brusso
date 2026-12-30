@@ -252,6 +252,11 @@ impl BrussoApp {
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.new_collection(window, cx)),
                             ),
+                    )
+                    .child(
+                        Button::new("import").outline().label("Import…").on_click(
+                            cx.listener(|this, _, window, cx| this.import_file(window, cx)),
+                        ),
                     ),
             )
             .children(recent.into_iter().enumerate().map(|(i, folder)| {

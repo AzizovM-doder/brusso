@@ -78,6 +78,17 @@ cargo build --release -p brusso-ui
 - **Runner**: ҳама request-ҳои collection ё folder, бо натиҷаи тестҳо,
   `setNextRequest`, `skipRequest`, `stopExecution`.
 
+**Import ва export** (менюи `⋮` дар паҳлӯи **Collections**)
+
+- Import: Postman collection (v2.0, v2.1) ва environment, OpenAPI 3 ва
+  Swagger 2 (JSON ё YAML). Натиҷа collection-и нави YAML аст. Роҳи файлро
+  навиштан ҳам мумкин аст.
+- Export: Postman v2.1 ё OpenAPI 3 (YAML, JSON).
+- Маҳдудиятҳо: response examples ворид намешаванд; script-ҳои `pm.*` танҳо
+  барои даъватҳои маъмул табдил меёбанд (боқимонда номбар мешавад); қимати
+  secret-ҳои environment нусха намешавад; OpenAPI дар як роҳ ва метод танҳо як
+  request медорад.
+
 **Барнома**
 
 - Сарлавҳаи худӣ бо тугмаҳои тиреза (GNOME дар Wayland ба барнома чорчӯба
@@ -180,8 +191,8 @@ cargo build --release -p brusso-ui
 ## Ҳанӯз нест
 
 - gRPC, WebSocket.
-- Import/export (Postman, OpenAPI), Git дар UI, code generator, response
-  examples, global environment.
+- Import аз Insomnia ва WSDL; Git дар UI, code generator, response examples,
+  global environment.
 - Client certificate ва proxy-и алоҳидаи collection.
 - Runner: iteration бо CSV/JSON ва ҳисобот; CLI.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
@@ -203,8 +214,9 @@ RAM ва binary пас аз тарҳи нав чен шуданд, суръат�
 ## Санҷиш
 
 UI дар X11 (Xvfb) ва Wayland (weston дар дохили он) санҷида шуд, на дар
-GNOME-и ҳақиқӣ ё Fedora. Равзанаи интихоби файл барои **Save response to
-file…** санҷида нашудааст.
+GNOME-и ҳақиқӣ ё Fedora. Равзанаҳои интихоби файли система (**Browse…**,
+**Save response to file…**) санҷида нашудаанд. Import/export бо converter-ҳои
+худи Bruno (`@usebruno/converters` 0.26.0) муқоиса шуд, на бо Postman.
 
 ```bash
 cargo test --workspace

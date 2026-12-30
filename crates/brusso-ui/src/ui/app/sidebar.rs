@@ -243,26 +243,41 @@ impl BrussoApp {
         };
         let more = {
             let this = this.clone();
+            let open_root = self.root().is_some();
             Button::new("sidebar-more")
                 .ghost()
                 .xsmall()
                 .icon(IconName::EllipsisVertical)
                 .tooltip("More")
-                .dropdown_menu(move |menu, _, _| {
+                .dropdown_menu(move |mut menu, _, _| {
                     let (collapse, expand) = (this.clone(), this.clone());
-                    menu.item(PopupMenuItem::new("Collapse all folders").on_click(
-                        move |_, _, cx| collapse.update(cx, |this, cx| this.collapse_all(cx)),
-                    ))
-                    .item(
-                        PopupMenuItem::new("Expand all folders").on_click(move |_, _, cx| {
-                            expand.update(cx, |this, cx| {
-                                this.collapsed.clear();
-                                this.folded = false;
-                                this.refresh_rows(cx);
-                                cx.notify();
-                            })
-                        }),
-                    )
+                    let (import, export) = (this.clone(), this.clone());
+                    menu = menu.item(PopupMenuItem::new("Import…").on_click(
+                        move |_, window, cx| {
+                            import.update(cx, |this, cx| this.import_file(window, cx))
+                        },
+                    ));
+                    if open_root {
+                        menu = menu.item(PopupMenuItem::new("Export collection…").on_click(
+                            move |_, window, cx| {
+                                export.update(cx, |this, cx| this.export_collection(window, cx))
+                            },
+                        ));
+                    }
+                    menu.separator()
+                        .item(PopupMenuItem::new("Collapse all folders").on_click(
+                            move |_, _, cx| collapse.update(cx, |this, cx| this.collapse_all(cx)),
+                        ))
+                        .item(
+                            PopupMenuItem::new("Expand all folders").on_click(move |_, _, cx| {
+                                expand.update(cx, |this, cx| {
+                                    this.collapsed.clear();
+                                    this.folded = false;
+                                    this.refresh_rows(cx);
+                                    cx.notify();
+                                })
+                            }),
+                        )
                 })
         };
 
