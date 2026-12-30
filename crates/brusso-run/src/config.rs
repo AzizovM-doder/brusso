@@ -8,6 +8,24 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 const MAX_RECENT: usize = 8;
+const MAX_HISTORY: usize = 200;
+
+/// One request that was sent. Only what the file says is kept, not the values
+/// its variables had, so that no secret ends up here.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryEntry {
+    /// Seconds since 1970.
+    pub time: u64,
+    pub method: String,
+    /// As written, with its `{{variables}}`.
+    pub url: String,
+    /// `None` if there was no response.
+    pub status: Option<u16>,
+    pub millis: Option<u64>,
+    pub collection: PathBuf,
+    pub request: PathBuf,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -163,4 +181,29 @@ impl Store {
     pub fn save_secrets(&self, secrets: &Secrets) -> std::io::Result<()> {
         self.write("secrets.json", secrets)
     }
+
+    /// The requests sent before, newest first.
+    pub fn history(&self) -> Vec<HistoryEntry> {
+        self.read("history.json")
+    }
+
+    pub fn save_history(&self, history: &[HistoryEntry]) -> std::io::Result<()> {
+        self.write("history.json", &history)
+    }
+
+    /// The cookies that have not expired, as the jar wrote them.
+    pub fn cookies(&self) -> String {
+        self.read::<serde_json::Value>("cookies.json").to_string()
+    }
+
+    pub fn save_cookies(&self, json: &str) -> std::io::Result<()> {
+        let value: serde_json::Value = serde_json::from_str(json).map_err(std::io::Error::other)?;
+        self.write("cookies.json", &value)
+    }
+}
+
+/// Puts `entry` first and drops what no longer fits.
+pub fn remember_sent(history: &mut Vec<HistoryEntry>, entry: HistoryEntry) {
+    history.insert(0, entry);
+    history.truncate(MAX_HISTORY);
 }

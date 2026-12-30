@@ -1,0 +1,60 @@
+meta {
+  name: Get user
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/users/1
+  body: none
+  auth: none
+}
+
+example {
+  name: Found: {one}
+  description: '''
+    two
+    lines
+  '''
+  
+  request: {
+    url: {{baseUrl}}/users/1
+    method: get
+    mode: json
+    params:query: {
+      q: x
+    }
+  
+    headers: {
+      "x-a b": 1: 2
+    }
+  
+    body:json: {
+      {
+        "status": "}"
+      }
+    }
+  }
+  
+  response: {
+    headers: {
+      x-rate: a: b
+    }
+  
+    status: {
+      code: 200
+      text: OK
+    }
+  
+    body: {
+      type: json
+      content: '''
+        {
+          "id": 1,
+          
+          "note": "}"
+        }
+      '''
+    }
+  }
+}

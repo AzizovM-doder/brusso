@@ -16,12 +16,13 @@ use super::{sidebar::badge, BrussoApp, Command, TabKey};
 use crate::ui::request::FileKind;
 
 /// What the keys do, shown while nothing is open.
-const SHORTCUTS: [(&str, &str); 7] = [
+const SHORTCUTS: [(&str, &str); 8] = [
     ("New request", "Ctrl+N"),
     ("Send request", "Ctrl+Enter"),
     ("Save", "Ctrl+S"),
     ("Edit environments", "Ctrl+E"),
     ("Search collections", "Ctrl+F"),
+    ("Search requests", "Ctrl+K"),
     ("Close tab", "Ctrl+W"),
     ("Response beside or below", "Ctrl+J"),
 ];

@@ -15,6 +15,7 @@ mod run_view;
 mod session;
 mod settings;
 mod theme;
+mod tools;
 mod vars;
 
 use std::path::PathBuf;
@@ -42,6 +43,7 @@ gpui::actions!(
         SearchSidebar,
         EditEnvironments,
         Preferences,
+        GlobalSearch,
     ]
 );
 
@@ -76,6 +78,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(key("mod-f"), SearchSidebar, None),
         KeyBinding::new(key("mod-e"), EditEnvironments, None),
         KeyBinding::new(key("mod-,"), Preferences, None),
+        KeyBinding::new(key("mod-k"), GlobalSearch, None),
     ];
     for n in 1..=9 {
         bindings.push(KeyBinding::new(

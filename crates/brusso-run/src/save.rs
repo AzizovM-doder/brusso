@@ -80,6 +80,20 @@ pub fn save(
     Ok(text)
 }
 
+/// Puts `new` where `old` was read from, unless the file changed meanwhile.
+pub(crate) fn replace(path: &Path, old: &str, new: &str) -> Result<(), SaveError> {
+    let target = path.canonicalize()?;
+    let meta = fs::metadata(&target)?;
+    if fs::read(&target)? != old.as_bytes() {
+        return Err(SaveError::Changed);
+    }
+    if meta.permissions().readonly() {
+        return Err(SaveError::ReadOnly);
+    }
+    write_atomic(&target, new.as_bytes(), Some(meta.permissions()))?;
+    Ok(())
+}
+
 /// The new content of `path`, in its own format.
 pub(crate) fn render(path: &Path, doc: &Document, loaded: &str) -> Result<String, SaveError> {
     match Format::of_file(path) {

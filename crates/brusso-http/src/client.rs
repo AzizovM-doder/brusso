@@ -1,3 +1,4 @@
+use crate::cookies::Cookies;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -135,6 +136,7 @@ pub struct ClientBuilder {
     proxy: Option<String>,
     verify_tls: bool,
     cookies: bool,
+    jar: Option<Arc<Cookies>>,
     browser: Browser,
 }
 
@@ -146,6 +148,7 @@ impl Default for ClientBuilder {
             proxy: None,
             verify_tls: true,
             cookies: true,
+            jar: None,
             browser: Arc::new(open_in_browser),
         }
     }
@@ -202,16 +205,19 @@ impl ClientBuilder {
         self
     }
 
+    /// Keep cookies in `jar` instead of a new one, unless cookies are off.
+    pub fn jar(mut self, jar: Arc<Cookies>) -> Self {
+        self.jar = Some(jar);
+        self
+    }
+
     /// How an OAuth 2 sign-in page is opened.
     pub fn browser(mut self, open: Browser) -> Self {
         self.browser = open;
         self
     }
 
-    fn http(
-        &self,
-        jar: &Option<Arc<reqwest::cookie::Jar>>,
-    ) -> Result<reqwest::ClientBuilder, HttpError> {
+    fn http(&self, jar: &Option<Arc<Cookies>>) -> Result<reqwest::ClientBuilder, HttpError> {
         // Redirects are followed by `Client::send`, which signs every hop.
         let mut builder = reqwest::Client::builder()
             .user_agent(concat!("brusso/", env!("CARGO_PKG_VERSION")))
@@ -234,7 +240,7 @@ impl ClientBuilder {
     }
 
     pub fn build(self) -> Result<Client, HttpError> {
-        let jar = self.cookies.then(Arc::default);
+        let jar = self.cookies.then(|| self.jar.clone().unwrap_or_default());
         Ok(Client {
             inner: self.http(&jar)?.build()?,
             jar,
@@ -248,7 +254,7 @@ impl ClientBuilder {
 #[derive(Clone)]
 pub struct Client {
     inner: reqwest::Client,
-    jar: Option<Arc<reqwest::cookie::Jar>>,
+    jar: Option<Arc<Cookies>>,
     tokens: TokenStore,
     options: ClientBuilder,
 }

@@ -102,6 +102,10 @@ fn set_list(map: &mut Mapping, key: &str, items: Vec<Value>, order: &[&str]) {
     set(map, key, value, order);
 }
 
+pub(super) fn set_examples(root: &mut Mapping, items: Vec<Value>) {
+    set_list(root, "examples", items, TOP);
+}
+
 /// New rows written over the old ones: a row keeps the old item it came from,
 /// with everything Brusso does not model, matched by `same` or, when as many
 /// rows as before, by position.

@@ -1,13 +1,13 @@
 //! What every view shares: the user's settings, the HTTP client, the open
 //! collection and the chosen environment.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use brusso_bru::Environment;
-use brusso_http::Client;
+use brusso_http::{Client, Cookies};
 use brusso_run::{
     collection::{self, EnvironmentFile},
-    config::{GlobalEnvironment, Secrets, Settings, Store},
+    config::{self, GlobalEnvironment, HistoryEntry, Secrets, Settings, Store},
 };
 
 pub struct Session {
@@ -26,6 +26,9 @@ pub struct Session {
     /// The chosen environment and those it extends.
     pub env_chain: Vec<String>,
     pub globals: Vec<GlobalEnvironment>,
+    pub cookies: Arc<Cookies>,
+    /// Requests sent, newest first.
+    pub history: Vec<HistoryEntry>,
 }
 
 impl Session {
@@ -44,18 +47,40 @@ impl Session {
             environment: None,
             env_chain: Vec::new(),
             globals: Vec::new(),
+            cookies: Arc::default(),
+            history: Vec::new(),
         };
+        session.cookies = Arc::new(Cookies::from_json(&session.store.cookies()));
+        session.history = session.store.history();
         session.globals = session.store.globals();
         session.rebuild_client();
         session
     }
 
-    /// Applies the network settings. Cookies and tokens start over.
+    /// Writes the cookies that are meant to last.
+    pub fn save_cookies(&self) {
+        if let Some(json) = self.cookies.to_json() {
+            let _ = self.store.save_cookies(&json);
+        }
+    }
+
+    pub fn record(&mut self, entry: HistoryEntry) {
+        config::remember_sent(&mut self.history, entry);
+        let _ = self.store.save_history(&self.history);
+    }
+
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        let _ = self.store.save_history(&self.history);
+    }
+
+    /// Applies the network settings. OAuth tokens start over.
     pub fn rebuild_client(&mut self) {
         let settings = &self.settings;
         let mut builder = Client::builder()
             .verify_tls(settings.verify_tls)
-            .cookies(settings.cookies);
+            .cookies(settings.cookies)
+            .jar(self.cookies.clone());
         if !settings.proxy.trim().is_empty() {
             builder = builder.proxy(settings.proxy.trim());
         }

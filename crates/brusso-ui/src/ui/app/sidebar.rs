@@ -252,6 +252,7 @@ impl BrussoApp {
                 .dropdown_menu(move |mut menu, _, _| {
                     let (collapse, expand) = (this.clone(), this.clone());
                     let (import, export) = (this.clone(), this.clone());
+                    let (search, history, cookies) = (this.clone(), this.clone(), this.clone());
                     menu = menu.item(PopupMenuItem::new("Import…").on_click(
                         move |_, window, cx| {
                             import.update(cx, |this, cx| this.import_file(window, cx))
@@ -264,6 +265,24 @@ impl BrussoApp {
                             },
                         ));
                     }
+                    if open_root {
+                        menu = menu.item(PopupMenuItem::new("Search requests (Ctrl+K)").on_click(
+                            move |_, window, cx| {
+                                search.update(cx, |this, cx| this.open_search(window, cx))
+                            },
+                        ));
+                    }
+                    menu = menu
+                        .item(
+                            PopupMenuItem::new("History…").on_click(move |_, window, cx| {
+                                history.update(cx, |this, cx| this.open_history(window, cx))
+                            }),
+                        )
+                        .item(
+                            PopupMenuItem::new("Cookies…").on_click(move |_, window, cx| {
+                                cookies.update(cx, |this, cx| this.open_cookies(window, cx))
+                            }),
+                        );
                     menu.separator()
                         .item(PopupMenuItem::new("Collapse all folders").on_click(
                             move |_, _, cx| collapse.update(cx, |this, cx| this.collapse_all(cx)),

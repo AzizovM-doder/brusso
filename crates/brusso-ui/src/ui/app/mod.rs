@@ -26,9 +26,9 @@ use super::{
     request::{FileKind, Reload, RequestPanel, VariablesChanged},
     run_view::{Open, RunView},
     session::Session,
-    settings, theme, CloseAllTabs, CloseTab, EditEnvironments, NewRequest, NextTab, Preferences,
-    Prettify, PreviousTab, ReopenTab, SaveAll, SaveRequest, SearchSidebar, SelectTab, SendRequest,
-    ToggleOrientation, ToggleSidebar,
+    settings, theme, tools, CloseAllTabs, CloseTab, EditEnvironments, GlobalSearch, NewRequest,
+    NextTab, Preferences, Prettify, PreviousTab, ReopenTab, SaveAll, SaveRequest, SearchSidebar,
+    SelectTab, SendRequest, ToggleOrientation, ToggleSidebar,
 };
 use crate::collection::{self, Collection, Row, RowKind};
 use brusso_run::edit;
@@ -175,6 +175,9 @@ pub fn bind_actions(view: &Entity<BrussoApp>, window: AnyWindowHandle, cx: &mut 
     });
     on_action::<Preferences>(view, window, cx, |this, _, window, cx| {
         this.open_settings(window, cx)
+    });
+    on_action::<GlobalSearch>(view, window, cx, |this, _, window, cx| {
+        this.open_search(window, cx)
     });
 }
 
@@ -983,6 +986,44 @@ impl BrussoApp {
             self.refresh_rows(cx);
         }
         cx.notify();
+    }
+
+    /// What a pick in the search or history window does.
+    fn opener(&self, cx: &mut Context<Self>) -> tools::Open {
+        let view = cx.entity();
+        std::rc::Rc::new(move |collection, path, window, cx| {
+            view.update(cx, |this, cx| {
+                if this.root().as_deref() != Some(collection.as_path()) {
+                    this.open_collection(collection, cx);
+                }
+                if path.is_file() {
+                    this.open_file(path, FileKind::Request, window, cx);
+                } else {
+                    this.message = Some(format!("{} is gone.", path.display()));
+                    cx.notify();
+                }
+            })
+        })
+    }
+
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.opener(cx);
+        match &self.collection {
+            Some(collection) => tools::search(collection, open, window, cx),
+            None => {
+                self.message = Some("Open a collection first.".to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    fn open_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.opener(cx);
+        tools::history(self.session.clone(), open, window, cx);
+    }
+
+    fn open_cookies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        tools::cookies(self.session.clone(), window, cx);
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {

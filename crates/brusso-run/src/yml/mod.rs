@@ -86,6 +86,18 @@ pub fn write(doc: &Document, original: &str) -> Result<String, String> {
     Ok(text)
 }
 
+/// The text of the file whose tree is `root`, with `items` as its examples.
+pub(crate) fn set_examples(root: &mut Mapping, items: Vec<Value>) -> Result<String, String> {
+    write::set_examples(root, items);
+    let value = Value::Mapping(root.clone());
+    let text = emit::emit(&value)?;
+    // Never hand out text that would not read back as the same tree.
+    if serde_yaml_ng::from_str::<Value>(&text).map_err(|e| e.to_string())? != value {
+        return Err("this change cannot be written in the YAML format".to_string());
+    }
+    Ok(text)
+}
+
 fn pairs(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
     Value::Mapping(
         pairs

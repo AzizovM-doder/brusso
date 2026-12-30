@@ -8,6 +8,7 @@ pub mod config;
 pub mod curl;
 pub mod draft;
 pub mod edit;
+pub mod examples;
 mod exec;
 pub mod format;
 pub mod inherit;

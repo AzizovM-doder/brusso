@@ -116,8 +116,11 @@ impl Render for Form {
                             .small()
                             .label("Clear cookies and tokens")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.session
-                                    .update(cx, |session, _| session.rebuild_client());
+                                this.session.update(cx, |session, _| {
+                                    session.cookies.clear();
+                                    session.save_cookies();
+                                    session.rebuild_client();
+                                });
                             })),
                     )
                     .child(

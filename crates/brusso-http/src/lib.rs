@@ -6,6 +6,7 @@
 
 pub mod auth;
 mod client;
+mod cookies;
 mod interpolate;
 mod multipart;
 mod prepare;
@@ -13,6 +14,7 @@ mod util;
 
 pub use auth::Auth;
 pub use client::{Body, Client, ClientBuilder, HttpError, Options, Request, Response};
+pub use cookies::{CookieInfo, Cookies};
 pub use interpolate::{interpolate, Interpolated, Variables};
 pub use multipart::{Part, PartData};
 pub use prepare::{prepare, prepare_in, strip_json_comments, variables, PrepareError, Prepared};

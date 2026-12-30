@@ -103,6 +103,18 @@ cargo build --release -p brusso-ui
 - **Generate code** (`<>` дар паҳлӯи Send): cURL, JavaScript (fetch, axios),
   Python, Go. Digest, NTLM, AWS v4, OAuth ва файлҳои бинарӣ дар код нестанд.
 
+**Асбобҳо**
+
+- **Ҷустуҷӯ** (`Ctrl+K`): request-ро аз рӯи ном, method, папка ё URL меёбад.
+- **History**: 200 request-и охирин. Танҳо URL-и навишташуда (бо `{{variables}}`)
+  нигоҳ дошта мешавад, на қиматҳо.
+- **Cookies**: дидан, илова ва нест кардан. Cookie-ҳои мӯҳлатдор дар
+  `cookies.json` (бе рамзгузорӣ, танҳо барои корбар хонда мешавад) мемонанд.
+- **Response examples**: ҷавобро дар файли request нигоҳ медорад, мисли Bruno.
+  `set-cookie` навишта намешавад; пеш аз commit худи body-ро санҷед.
+
+History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳастанд.
+
 **Барнома**
 
 - Сарлавҳаи худӣ бо тугмаҳои тиреза (GNOME дар Wayland ба барнома чорчӯба

@@ -5,7 +5,13 @@
 use std::path::{Path, PathBuf};
 
 use brusso_bru::{Document, KeyValue};
-use brusso_run::{collection::Collection, edit, Outcome};
+use brusso_run::{
+    collection::{self, Collection},
+    config::HistoryEntry,
+    edit,
+    examples::{self, Example},
+    Outcome,
+};
 use std::sync::Arc;
 
 use gpui::{
@@ -33,7 +39,7 @@ use super::{
     multipart::MultipartEditor,
     rows::{RowsChanged, RowsEditor},
     session::Session,
-    theme,
+    theme, tools,
     vars::{self, Known, Meaning},
 };
 use crate::{draft, response, runner, save};
@@ -895,6 +901,97 @@ impl RequestPanel {
         );
     }
 
+    /// Reads the file again after its examples changed. There are no edits to
+    /// lose: both actions that lead here ask for a saved request first.
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        let read = std::fs::read_to_string(&self.path)
+            .map_err(|e| e.to_string())
+            .and_then(|source| Ok((collection::read_document(&self.path)?, source)));
+        match read {
+            Ok((doc, source)) => {
+                self.original = doc.clone();
+                self.doc = doc;
+                self.source = source;
+            }
+            Err(error) => self.response_message = Some(error),
+        }
+        cx.notify();
+    }
+
+    fn save_example(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let problem = |this: &mut Self, text: &str, cx: &mut Context<Self>| {
+            this.response_message = Some(text.to_string());
+            cx.notify();
+        };
+        if self.is_edited() {
+            return problem(self, "Save the request first (Ctrl+S).", cx);
+        }
+        let Some(received) = self.received().and_then(|o| o.response.as_ref()) else {
+            return;
+        };
+        if received.body.len() > 1_000_000 {
+            return problem(
+                self,
+                "Too large to keep in the request file (over 1 MB).",
+                cx,
+            );
+        }
+        if std::str::from_utf8(&received.body).is_err() {
+            return problem(self, "Only a text response can be an example.", cx);
+        }
+        let content_type = received.header("content-type").unwrap_or_default();
+        let example = Example {
+            name: String::new(),
+            method: self.doc.method().unwrap_or_default(),
+            url: self.doc.url().unwrap_or_default().to_string(),
+            status: received.status,
+            status_text: received.status_text.clone(),
+            headers: received.headers.clone(),
+            body_type: Example::body_type_of(content_type).to_string(),
+            body: response::display_body(Some(content_type), &received.body).text,
+        };
+        let this = cx.entity();
+        dialogs::prompt(
+            "Save response as example",
+            format!("{} {}", example.status, example.status_text),
+            "Save",
+            window,
+            cx,
+            move |name, _, cx| {
+                let example = Example {
+                    name,
+                    ..example.clone()
+                };
+                this.update(cx, |this, cx| {
+                    match examples::add(&this.path, &example) {
+                        Ok(()) => {
+                            this.read_again(cx);
+                            this.response_message =
+                                Some(format!("Example “{}” saved.", example.name));
+                        }
+                        Err(error) => this.response_message = Some(format!("Not saved: {error}")),
+                    }
+                    cx.notify();
+                });
+            },
+        );
+    }
+
+    fn show_examples(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_edited() {
+            self.response_message = Some("Save the request first (Ctrl+S).".to_string());
+            cx.notify();
+            return;
+        }
+        let this = cx.entity();
+        tools::examples(
+            self.path.clone(),
+            std::rc::Rc::new(move |cx| this.update(cx, |this, cx| this.read_again(cx))),
+            window,
+            cx,
+        );
+    }
+
     fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.session.read(cx).context() {
             Ok(context) => code::open(context, self.path.clone(), self.doc.clone(), window, cx),
@@ -946,7 +1043,35 @@ impl RequestPanel {
         Some(h_flex().px_3().pb_1().gap_1().flex_wrap().children(chips))
     }
 
+    /// Keeps the cookies the answer set and notes what was sent.
+    fn remember(&self, outcome: &Outcome, cx: &mut Context<Self>) {
+        if outcome.sent.is_none() && outcome.response.is_none() {
+            return;
+        }
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or_default();
+        let entry = HistoryEntry {
+            time,
+            method: self.doc.method().unwrap_or_default(),
+            url: self.doc.url().unwrap_or_default().to_string(),
+            status: outcome.response.as_ref().map(|r| r.status),
+            millis: outcome
+                .response
+                .as_ref()
+                .map(|r| r.elapsed.as_millis() as u64),
+            collection: self.session.read(cx).root.clone().unwrap_or_default(),
+            request: self.path.clone(),
+        };
+        self.session.update(cx, |session, _| {
+            session.save_cookies();
+            session.record(entry);
+        });
+    }
+
     fn finish(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember(&outcome, cx);
         self.sent += 1;
         self.preview_image = outcome.response.as_ref().and_then(|received| {
             let format = image_format(received.header("content-type")?)?;
@@ -1682,7 +1807,16 @@ impl RequestPanel {
                         .gap_1()
                         .text_color(muted)
                         .child("Press Send to see the response.")
-                        .child("Ctrl+Enter  send    Ctrl+S  save    Ctrl+J  layout"),
+                        .child("Ctrl+Enter  send    Ctrl+S  save    Ctrl+J  layout")
+                        .child(
+                            Button::new("idle-examples")
+                                .ghost()
+                                .xsmall()
+                                .label("Response examples")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.show_examples(window, cx)
+                                })),
+                        ),
                 )
             }
             Exchange::Sending(_) => return pane.child(message("Sending…".into(), muted)),
@@ -1773,6 +1907,8 @@ impl RequestPanel {
                             let (copy, save, clear) =
                                 (for_more.clone(), for_more.clone(), for_more.clone());
                             let variable = for_more.clone();
+                            let example = for_more.clone();
+                            let examples = for_more.clone();
                             menu.item(PopupMenuItem::new("Save selection as variable…").on_click(
                                 move |_, window, cx| {
                                     variable.update(cx, |this, cx| {
@@ -1780,6 +1916,16 @@ impl RequestPanel {
                                     })
                                 },
                             ))
+                            .item(PopupMenuItem::new("Save response as example…").on_click(
+                                move |_, window, cx| {
+                                    example.update(cx, |this, cx| this.save_example(window, cx))
+                                },
+                            ))
+                            .item(
+                                PopupMenuItem::new("Examples…").on_click(move |_, window, cx| {
+                                    examples.update(cx, |this, cx| this.show_examples(window, cx))
+                                }),
+                            )
                             .item(
                                 PopupMenuItem::new("Copy response").on_click(move |_, _, cx| {
                                     copy.update(cx, |this, cx| this.copy_response(cx))
