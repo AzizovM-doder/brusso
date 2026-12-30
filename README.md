@@ -309,20 +309,25 @@ brusso run users -r --bail --reporter-html report.html
 
 ## Ҳанӯз нест
 
-- Import аз Insomnia ва WSDL.
+- Secret manager-ҳои берунӣ (Vault, AWS, Azure), AI assistant, Apps,
+  Mock server.
+- Import аз Insomnia ва WSDL; clone ва бекор кардани тағйирот дар Git.
+- Автопурракунӣ дар editor-и GraphQL; proxy ва certificate барои WebSocket ва
+  gRPC.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
 
 ## Суръат ва RAM
 
-RAM ва binary пас аз тарҳи нав чен шуданд, суръати оғоз пеш аз он. Release build, Ubuntu 24.04, 4 vCPU, X11-и виртуалӣ (Xvfb 1280x800), бе GPU
-(software Vulkan), demo collection.
+RAM ва ҳаҷм баъди ҳамаи қисмҳо чен шуданд; суръати оғоз пеш аз онҳо ва аз нав
+чен нашудааст. Release build, Ubuntu 24.04, 4 vCPU, X11-и виртуалӣ (Xvfb),
+бе GPU, demo collection.
 
 | Чӣ | Натиҷа |
 |---|---|
 | Оғоз (аз `exec` то пайдо шудани дарахт), 5 маротиба | 267–296 ms |
-| RAM (PSS) баъд аз 30 сония бекорӣ | 156 MB |
-| Ҳаҷми binary | 50 MB |
+| RAM (PSS) баъд аз 30 сония бекорӣ | 137 MB |
+| Ҳаҷми binary | 59 MB |
 
 Дар Wayland ва GPU-и ҳақиқӣ чен карда нашудааст.
 
@@ -330,8 +335,10 @@ RAM ва binary пас аз тарҳи нав чен шуданд, суръат�
 
 UI дар X11 (Xvfb) ва Wayland (weston дар дохили он) санҷида шуд, на дар
 GNOME-и ҳақиқӣ ё Fedora. Равзанаҳои интихоби файли система (**Browse…**,
-**Save response to file…**) санҷида нашудаанд. Import/export бо converter-ҳои
-худи Bruno (`@usebruno/converters` 0.26.0) муқоиса шуд, на бо Postman.
+**Save response to file…**, **Save report**) санҷида нашудаанд. Import/export
+бо converter-ҳои худи Bruno (`@usebruno/converters` 0.26.0) муқоиса шуд, на бо
+Postman. Протоколҳо, proxy, certificate ва Git танҳо бо server ва remote-и
+маҳаллӣ санҷида шуданд.
 
 ```bash
 cargo test --workspace
