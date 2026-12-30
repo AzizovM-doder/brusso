@@ -1,12 +1,14 @@
 use crate::cookies::Cookies;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::auth::{self, Auth, Browser, Ntlm, OAuth2Error, Outgoing, TokenStore};
 use crate::multipart::{self, Part};
+use crate::network::{Network, ProxyChoice};
 use crate::util::{base64, unbase64};
 
 /// A fully resolved request.
@@ -111,6 +113,8 @@ pub enum HttpError {
     Auth(String),
     #[error(transparent)]
     OAuth2(#[from] OAuth2Error),
+    #[error("client certificate: {0}")]
+    Certificate(String),
     #[error("more than {0} redirects")]
     Redirects(u32),
     #[error("request failed: {}", describe(.0))]
@@ -153,6 +157,8 @@ pub struct ClientBuilder {
     no_proxy: bool,
     proxy: Option<String>,
     verify_tls: bool,
+    /// Extra certificate authorities, in PEM.
+    authorities: Option<Vec<u8>>,
     cookies: bool,
     jar: Option<Arc<Cookies>>,
     browser: Browser,
@@ -165,6 +171,7 @@ impl Default for ClientBuilder {
             no_proxy: false,
             proxy: None,
             verify_tls: true,
+            authorities: None,
             cookies: true,
             jar: None,
             browser: Arc::new(open_in_browser),
@@ -217,6 +224,12 @@ impl ClientBuilder {
         self
     }
 
+    /// Also trust the certificate authorities in this PEM bundle.
+    pub fn authorities(mut self, pem: Vec<u8>) -> Self {
+        self.authorities = Some(pem);
+        self
+    }
+
     /// Whether cookies are kept and sent back. On by default.
     pub fn cookies(mut self, cookies: bool) -> Self {
         self.cookies = cookies;
@@ -248,6 +261,9 @@ impl ClientBuilder {
         } else if let Some(proxy) = &self.proxy {
             builder = builder.proxy(reqwest::Proxy::all(proxy)?);
         }
+        if let Some(pem) = &self.authorities {
+            builder = builder.tls_certs_merge(reqwest::Certificate::from_pem_bundle(pem)?);
+        }
         if !self.verify_tls {
             builder = builder.tls_danger_accept_invalid_certs(true);
         }
@@ -264,6 +280,8 @@ impl ClientBuilder {
             jar,
             tokens: TokenStore::default(),
             options: self,
+            network: Arc::default(),
+            special: Arc::default(),
         })
     }
 }
@@ -275,7 +293,13 @@ pub struct Client {
     jar: Option<Arc<Cookies>>,
     tokens: TokenStore,
     options: ClientBuilder,
+    /// The collection's certificates and proxy.
+    network: Arc<Network>,
+    /// Connection pools for requests that need a certificate or another proxy.
+    special: Arc<Mutex<HashMap<SpecialKey, reqwest::Client>>>,
 }
+
+type SpecialKey = (Option<Vec<u8>>, ProxyChoice);
 
 impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -315,6 +339,81 @@ impl Client {
         value.to_str().ok().map(str::to_string)
     }
 
+    /// The same client, using a collection's certificates and proxy.
+    pub fn with_network(&self, network: Network) -> Client {
+        let mut client = self.clone();
+        client.network = Arc::new(network);
+        client
+    }
+
+    /// The identity to show at `url`, if the collection names one.
+    fn identity_for(&self, url: &url::Url) -> Result<Option<&[u8]>, HttpError> {
+        match self.network.certificates.iter().find(|c| c.matches(url)) {
+            None => Ok(None),
+            Some(certificate) => match &certificate.identity {
+                Ok(pem) => Ok(Some(pem)),
+                Err(error) => Err(HttpError::Certificate(error.clone())),
+            },
+        }
+    }
+
+    /// A builder set up for a request to `url`.
+    fn builder_for(&self, url: &url::Url) -> Result<reqwest::ClientBuilder, HttpError> {
+        let mut builder = self.options.http(&self.jar)?;
+        if let Some(pem) = self.identity_for(url)? {
+            let identity = reqwest::Identity::from_pem(pem)
+                .map_err(|e| HttpError::Certificate(e.to_string()))?;
+            builder = builder.identity(identity);
+        }
+        // Switching proxies off for the whole run wins over the collection.
+        if self.options.no_proxy {
+            return Ok(builder);
+        }
+        match &self.network.proxy {
+            ProxyChoice::Inherit => {}
+            ProxyChoice::Off => builder = builder.no_proxy(),
+            ProxyChoice::Custom {
+                url,
+                username,
+                password,
+                bypass,
+            } => {
+                let mut proxy = reqwest::Proxy::all(url)?;
+                if !username.is_empty() {
+                    proxy = proxy.basic_auth(username, password);
+                }
+                let bypass: Vec<&str> = bypass
+                    .split([',', ';', ' '])
+                    .map(|host| host.trim_start_matches('*'))
+                    .filter(|host| !host.is_empty())
+                    .collect();
+                let bypass = if bypass.is_empty() {
+                    // `*` alone means everything goes directly.
+                    None
+                } else {
+                    reqwest::NoProxy::from_string(&bypass.join(","))
+                };
+                builder = builder.no_proxy().proxy(proxy.no_proxy(bypass));
+            }
+        }
+        Ok(builder)
+    }
+
+    fn client_for(&self, url: &url::Url) -> Result<reqwest::Client, HttpError> {
+        let identity = self.identity_for(url)?;
+        if identity.is_none() && self.network.proxy == ProxyChoice::Inherit {
+            return Ok(self.inner.clone());
+        }
+        let key = (identity.map(<[u8]>::to_vec), self.network.proxy.clone());
+        let mut special = self.special.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(client) = special.get(&key) {
+            return Ok(client.clone());
+        }
+        let client = self.builder_for(url)?.build()?;
+        special.insert(key, client.clone());
+        Ok(client)
+    }
+
     pub async fn send(&self, request: &Request) -> Result<Response, HttpError> {
         self.send_watched(request, None).await
     }
@@ -344,8 +443,13 @@ impl Client {
         };
 
         if let Some(Auth::OAuth2(oauth)) = &request.auth {
+            let token_url = url::Url::parse(&oauth.access_token_url).ok();
+            let http = match &token_url {
+                Some(url) => self.client_for(url)?,
+                None => self.inner.clone(),
+            };
             let token =
-                auth::fetch_token(&self.inner, &self.tokens, &self.options.browser, oauth).await?;
+                auth::fetch_token(&http, &self.tokens, &self.options.browser, oauth).await?;
             let token = token
                 .map(|t| {
                     if oauth.use_id_token {
@@ -452,7 +556,8 @@ impl Client {
         match auth {
             Some(Auth::Ntlm(ntlm)) => self.ntlm(hop, ntlm, timeout).await,
             Some(Auth::Digest(digest)) => {
-                let first = transmit(&self.inner, &hop, timeout).await?;
+                let http = self.client_for(&hop.url)?;
+                let first = transmit(&http, &hop, timeout).await?;
                 if first.status() != reqwest::StatusCode::UNAUTHORIZED {
                     return Ok((first, hop.headers));
                 }
@@ -472,10 +577,13 @@ impl Client {
                 hop.headers
                     .retain(|(n, _)| !n.eq_ignore_ascii_case("authorization"));
                 hop.headers.push(("authorization".into(), answer));
-                let second = transmit(&self.inner, &hop, timeout).await?;
+                let second = transmit(&http, &hop, timeout).await?;
                 Ok((second, hop.headers))
             }
-            _ => Ok((transmit(&self.inner, &hop, timeout).await?, hop.headers)),
+            _ => {
+                let http = self.client_for(&hop.url)?;
+                Ok((transmit(&http, &hop, timeout).await?, hop.headers))
+            }
         }
     }
 
@@ -486,7 +594,7 @@ impl Client {
         timeout: Option<Duration>,
     ) -> Result<(reqwest::Response, Vec<(String, String)>), HttpError> {
         // A client of its own, so that both messages share one connection.
-        let http = self.options.http(&self.jar)?.http1_only().build()?;
+        let http = self.builder_for(&hop.url)?.http1_only().build()?;
         let message = |bytes: Vec<u8>| format!("NTLM {}", base64(bytes));
         let mut first = hop.clone();
         first.body.clear();

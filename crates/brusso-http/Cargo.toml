@@ -29,6 +29,7 @@ reqwest = { version = "0.13", default-features = false, features = [
     "http2",
     "charset",
     "system-proxy",
+    "socks",
     "gzip",
     "brotli",
     "deflate",
@@ -43,11 +44,15 @@ prost-types = "0.14"
 protox = "0.9"
 tonic-reflection = { version = "0.14", default-features = false }
 tokio-stream = "0.1"
+p12-keystore = "0.4"
+pkcs8 = { version = "0.10", features = ["pem", "encryption", "std"] }
 
 [dev-dependencies]
 futures-util = { version = "0.3.34", features = ["sink"] }
 prost-reflect = "0.16"
 prost-types = "0.14"
+rcgen = "0.14"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "io-util", "time"] }
+tokio-rustls = "0.26"
 tonic = { version = "0.14", default-features = false, features = ["server", "router", "codegen"] }
 tonic-reflection = { version = "0.14", features = ["server"] }

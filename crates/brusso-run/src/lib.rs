@@ -15,6 +15,7 @@ mod exec;
 pub mod format;
 pub mod graphql;
 pub mod inherit;
+pub mod network;
 pub mod port;
 pub mod protocols;
 pub mod report;

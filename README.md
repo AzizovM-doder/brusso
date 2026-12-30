@@ -168,6 +168,20 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 | `Alt+Shift+F` | Prettify |
 | `Ctrl+,` | Settings |
 
+## Proxy ва client certificate-и collection
+
+Клики рост дар номи collection → **Proxy and certificates…**. Дар
+`bruno.json` ё `opencollection.yml` бо ҳамон шакли Bruno нигоҳ дошта мешавад.
+
+- Proxy: танзимоти Brusso, proxy-и худӣ (HTTP, HTTPS ё SOCKS, бо login) ё бе
+  proxy.
+- Certificate барои domain (`*` мумкин): PEM (`.pem` + `.key`) ё PFX/P12, бо
+  passphrase. Танҳо ба HTTPS ва ба ҳамон host нишон дода мешавад (Bruno охири
+  номро намесанҷад).
+- Танҳо барои request-ҳои HTTP (WebSocket ва gRPC не). Password ва passphrase
+  дар файл кушода меистанд: `{{variable}}` истифода баред.
+- Бо server-ҳои маҳаллӣ санҷида шуд, на бо proxy-и ҳақиқии ширкат.
+
 ## `brusso run` (terminal ва CI)
 
 ```bash
@@ -178,7 +192,7 @@ brusso run users -r --bail --reporter-html report.html
 
 - Option-ҳо мисли `bru run`: `--env`, `--env-var`, `--global-env`, `-r`,
   `--csv-file-path`, `--json-file-path`, `--iteration-count`, `--delay`,
-  `--bail`, `--tags`, `--exclude-tags`, `--tests-only`, `--insecure`,
+  `--bail`, `--tags`, `--exclude-tags`, `--tests-only`, `--insecure`, `--cacert`,
   `--disable-cookies`, `--noproxy`, `--reporter-json/junit/html`,
   `--reporter-skip-…`. Ҳама: `brusso run --help`.
 - Exit code: `0` ҳама гузашт, `1` request, assertion ё test афтод.
@@ -192,7 +206,7 @@ brusso run users -r --bail --reporter-html report.html
   онҳоро бо `--env-var name=value` диҳед.
 - Дар CI бе вобастагиҳои графикӣ: `cargo build --release -p brusso-run`
   (`target/release/brusso-cli run …`).
-- Ҳанӯз нест: `--parallel`, `--client-cert-config`, `--cacert`, `--env-file`.
+- Ҳанӯз нест: `--parallel`, `--client-cert-config`, `--env-file`.
   Формати ҳисоботҳо ба Bruno наздик аст, вале айнан як нест.
 
 ## Script, Assert, Tests
@@ -266,7 +280,6 @@ brusso run users -r --bail --reporter-html report.html
 ## Ҳанӯз нест
 
 - Import аз Insomnia ва WSDL; Git дар UI.
-- Client certificate ва proxy-и алоҳидаи collection.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
 

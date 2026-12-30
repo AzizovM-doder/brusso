@@ -21,6 +21,7 @@ use crate::codegen;
 use crate::collection::{self, read_document};
 use crate::draft;
 use crate::inherit::Chain;
+use crate::network::{self, NetworkConfig};
 
 /// How deep `bru.runRequest` may nest.
 const MAX_NESTING: u8 = 5;
@@ -699,6 +700,20 @@ impl Context {
         Box::pin(self.run_request(path, request, depth))
     }
 
+    /// This context with the collection's certificates and proxy.
+    fn connected(&self, chain: &Chain, request: &Document) -> Context {
+        let mut context = self.clone();
+        if let Some(root) = &self.root {
+            let config = network::read(root);
+            if config != NetworkConfig::default() {
+                let mut values = variables(&scopes(self, chain, request));
+                values.extend(self.prompts.clone());
+                context.client = self.client.with_network(config.resolve(root, &values));
+            }
+        }
+        context
+    }
+
     async fn run_request(&self, path: &Path, request: &Document, depth: u8) -> Outcome {
         let mut outcome = Outcome::default();
         let chain = match &self.root {
@@ -706,6 +721,8 @@ impl Context {
             None => Chain::default(),
         };
         outcome.warnings.extend(chain.warnings.iter().cloned());
+        let connected = self.connected(&chain, request);
+        let context = &connected;
         let mut effective = chain.apply(request);
         let before = scopes(self, &chain, request);
         let sequential = self
@@ -736,7 +753,9 @@ impl Context {
                 .as_ref()
                 .map(|r| r.display().to_string())
                 .unwrap_or_default(),
-            cookies: self.client.cookies_for(effective.url().unwrap_or_default()),
+            cookies: context
+                .client
+                .cookies_for(effective.url().unwrap_or_default()),
             execution_mode: match self.iteration {
                 Some(_) => "runner",
                 None => "standalone",
@@ -752,7 +771,7 @@ impl Context {
             ..Job::default()
         };
         if self.scripts && !pre.is_empty() {
-            let output = script(self, input.clone(), pre, depth).await;
+            let output = script(context, input.clone(), pre, depth).await;
             outcome.absorb(&output, "pre-request");
             outcome.tests.extend(output.results.iter().cloned());
             input.vars = output.vars.clone();
@@ -810,7 +829,7 @@ impl Context {
 
         outcome.sent = Some(describe(&prepared.request, &prepared.request.headers));
         let watch = self.stream.as_ref();
-        let response = match self.client.send_watched(&prepared.request, watch).await {
+        let response = match context.client.send_watched(&prepared.request, watch).await {
             Ok(response) => response,
             Err(error) => {
                 outcome.error = Some(error.to_string());
@@ -836,7 +855,7 @@ impl Context {
             url: r.url.clone(),
         });
         input.req.url = prepared.request.url.clone();
-        input.cookies = self.client.cookies_for(&prepared.request.url);
+        input.cookies = context.client.cookies_for(&prepared.request.url);
         let start = input.vars.clone();
 
         let variables: Vec<Variable> = chain
@@ -891,7 +910,7 @@ impl Context {
                 continue;
             }
             input.assertions = outcome.assertions.clone();
-            let output = script(self, input.clone(), job, depth).await;
+            let output = script(context, input.clone(), job, depth).await;
             outcome.absorb(&output, stage);
             if stage == "assert" {
                 outcome.assertions = output.results.clone();

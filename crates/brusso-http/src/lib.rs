@@ -10,6 +10,7 @@ mod cookies;
 pub mod grpc;
 mod interpolate;
 mod multipart;
+mod network;
 mod prepare;
 mod socket;
 mod util;
@@ -21,6 +22,9 @@ pub use client::{
 pub use cookies::{CookieInfo, Cookies};
 pub use interpolate::{interpolate, Interpolated, Variables};
 pub use multipart::{Part, PartData};
+pub use network::{
+    identity_from_pem, identity_from_pkcs12, ClientCertificate, Network, ProxyChoice,
+};
 pub use prepare::{prepare, prepare_in, strip_json_comments, variables, PrepareError, Prepared};
 pub use socket::{socket, SocketCommand, SocketEvent};
 pub use util::DYNAMIC_VARIABLES;

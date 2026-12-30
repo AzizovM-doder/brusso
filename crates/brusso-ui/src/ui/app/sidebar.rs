@@ -74,6 +74,7 @@ impl BrussoApp {
                 ("New folder", Command::NewFolder),
                 ("Run collection", Command::Run),
                 ("Collection settings", Command::Settings),
+                ("Proxy and certificates…", Command::Network),
             ]
         } else if folder {
             &[

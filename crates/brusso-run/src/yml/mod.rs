@@ -98,6 +98,43 @@ pub(crate) fn set_examples(root: &mut Mapping, items: Vec<Value>) -> Result<Stri
     Ok(text)
 }
 
+/// Replaces `config.proxy` and `config.clientCertificates`; `None` removes
+/// the key.
+pub(crate) fn set_network(
+    text: &str,
+    proxy: Option<Value>,
+    certificates: Option<Value>,
+) -> Result<String, String> {
+    let mut root = parse(text)?;
+    let mut config = root
+        .get("config")
+        .and_then(Value::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+    for (key, value) in [("proxy", proxy), ("clientCertificates", certificates)] {
+        match value {
+            Some(value) => {
+                config.insert(Value::from(key), value);
+            }
+            None => {
+                config.shift_remove(key);
+            }
+        }
+    }
+    if config.is_empty() {
+        root.shift_remove("config");
+    } else {
+        root.insert(Value::from("config"), Value::Mapping(config));
+    }
+    let value = Value::Mapping(root);
+    let text = emit::emit(&value)?;
+    // Never hand out text that would not read back as the same tree.
+    if serde_yaml_ng::from_str::<Value>(&text).map_err(|e| e.to_string())? != value {
+        return Err("this change cannot be written in the YAML format".to_string());
+    }
+    Ok(text)
+}
+
 fn pairs(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
     Value::Mapping(
         pairs

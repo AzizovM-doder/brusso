@@ -34,6 +34,7 @@ A folder runs its own requests; add -r for the folders inside it.
   --exclude-tags A,B         skip requests with one of these tags
   --tests-only               only requests with tests or assertions
   --insecure                 do not check TLS certificates
+  --cacert FILE              also trust the authorities in this PEM file
   --disable-cookies          neither keep nor send cookies
   --noproxy                  ignore the system proxy
   --reporter-json FILE       write a JSON report
@@ -74,6 +75,7 @@ struct Args {
     exclude_tags: Vec<String>,
     tests_only: bool,
     insecure: bool,
+    ca_cert: Option<PathBuf>,
     disable_cookies: bool,
     no_proxy: bool,
     reporter_json: Option<PathBuf>,
@@ -140,6 +142,7 @@ fn parse(args: Vec<String>) -> Result<Args, Failure> {
             "--exclude-tags" => parsed.exclude_tags = list(value()?),
             "--tests-only" => parsed.tests_only = true,
             "--insecure" => parsed.insecure = true,
+            "--cacert" => parsed.ca_cert = Some(value()?.into()),
             "--disable-cookies" => parsed.disable_cookies = true,
             "--noproxy" => parsed.no_proxy = true,
             "--reporter-json" => parsed.reporter_json = Some(value()?.into()),
@@ -262,6 +265,11 @@ fn context(
         .cookies(!args.disable_cookies);
     if args.no_proxy {
         builder = builder.no_proxy();
+    }
+    if let Some(path) = &args.ca_cert {
+        let pem = std::fs::read(path)
+            .map_err(|e| Failure(NOT_FOUND, format!("cannot read {}: {e}", path.display())))?;
+        builder = builder.authorities(pem);
     }
     let client = builder
         .build()

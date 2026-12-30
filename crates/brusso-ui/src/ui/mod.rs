@@ -7,6 +7,7 @@ mod dialogs;
 mod environments;
 mod icons;
 mod multipart;
+mod network;
 mod new_request;
 mod port;
 mod request;
