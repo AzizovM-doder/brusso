@@ -31,6 +31,8 @@ pub struct Manifest {
     pub name: Option<String>,
     /// `scripts.flow` is `sequential` instead of the default `sandwich`.
     pub sequential_scripts: bool,
+    /// The environment to select when the collection is first opened.
+    pub default_environment: Option<String>,
 }
 
 /// Reads `bruno.json` or `opencollection.yml`; a missing or broken file gives
@@ -38,11 +40,12 @@ pub struct Manifest {
 pub fn manifest(root: &Path) -> Manifest {
     if Format::of_collection(root) == Format::Yml {
         let text = std::fs::read_to_string(root.join("opencollection.yml")).unwrap_or_default();
-        let (name, sequential_scripts) = yml::manifest(&text);
-        return Manifest {
-            name: name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()),
-            sequential_scripts,
-        };
+        let mut manifest = yml::manifest(&text);
+        manifest.name = manifest
+            .name
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty());
+        return manifest;
     }
     let Ok(text) = std::fs::read_to_string(root.join("bruno.json")) else {
         return Manifest::default();
@@ -59,6 +62,10 @@ pub fn manifest(root: &Path) -> Manifest {
             .map(str::to_string),
         sequential_scripts: json.pointer("/scripts/flow").and_then(|v| v.as_str())
             == Some("sequential"),
+        default_environment: json
+            .pointer("/presets/defaultEnvironment")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
     }
 }
 
@@ -92,6 +99,60 @@ pub fn dotenv(root: &Path) -> Vec<(String, String)> {
 pub struct EnvironmentFile {
     pub name: String,
     pub environment: Environment,
+    /// The environment this one inherits from.
+    pub extends: Option<String>,
+}
+
+/// An environment with what it inherits.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Resolved {
+    pub environment: Environment,
+    /// The environment itself, then those it extends.
+    pub chain: Vec<String>,
+}
+
+/// `name` over the environments it extends: its own variables win. A loop or
+/// a missing parent ends the chain.
+pub fn resolve_environment(environments: &[EnvironmentFile], name: &str) -> Option<Resolved> {
+    let mut chain: Vec<&EnvironmentFile> = Vec::new();
+    let mut next = Some(name);
+    while let Some(name) = next {
+        if chain.iter().any(|e| e.name == name) {
+            break;
+        }
+        let Some(found) = environments.iter().find(|e| e.name == name) else {
+            break;
+        };
+        chain.push(found);
+        next = found.extends.as_deref();
+    }
+    if chain.is_empty() {
+        return None;
+    }
+    let mut resolved = Environment::default();
+    // Furthest parent first, so that a child replaces it.
+    for file in chain.iter().rev() {
+        let own = &file.environment;
+        for variable in own
+            .variables
+            .iter()
+            .chain(&own.secrets)
+            .filter(|v| v.enabled)
+        {
+            resolved.variables.retain(|v| v.name != variable.name);
+            resolved.secrets.retain(|v| v.name != variable.name);
+        }
+        resolved
+            .variables
+            .extend(own.variables.iter().filter(|v| v.enabled).cloned());
+        resolved
+            .secrets
+            .extend(own.secrets.iter().filter(|v| v.enabled).cloned());
+    }
+    Some(Resolved {
+        environment: resolved,
+        chain: chain.iter().map(|e| e.name.clone()).collect(),
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -313,9 +374,16 @@ fn read_environments(path: &Path, format: Format) -> Vec<EnvironmentFile> {
         .filter(|path| path.extension().is_some_and(|e| e == format.extension()))
         .filter_map(|path| {
             let document = read_document(&path).ok()?;
+            let extends = document.nodes.iter().find_map(|node| match &node.item {
+                brusso_bru::Item::Directive { key, value } if key == "extends" => {
+                    Some(value.trim().to_string()).filter(|v| !v.is_empty())
+                }
+                _ => None,
+            });
             Some(EnvironmentFile {
                 name: path.file_stem()?.to_string_lossy().into_owned(),
                 environment: Environment::from(&document),
+                extends,
             })
         })
         .collect();

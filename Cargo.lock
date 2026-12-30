@@ -813,6 +813,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "lsp-types",
  "serde",
  "serde_json",
  "thiserror 2.0.27",

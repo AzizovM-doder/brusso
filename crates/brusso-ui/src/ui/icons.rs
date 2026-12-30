@@ -11,6 +11,7 @@ gpui_kit_assets::icon_assets!(
         ArrowRight,
         Box,
         CircleStop,
+        Code,
         Columns2,
         Ellipsis,
         EllipsisVertical,

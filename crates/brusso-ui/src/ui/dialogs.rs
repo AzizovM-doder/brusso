@@ -2,12 +2,12 @@
 
 use std::rc::Rc;
 
-use gpui::{div, App, AppContext as _, ParentElement as _, SharedString, Window};
+use gpui::{div, App, AppContext as _, ParentElement as _, SharedString, Styled as _, Window};
 use gpui_component::{
     button::{Button, ButtonVariants as _},
     dialog::DialogFooter,
     input::{Input, InputEvent, InputState},
-    WindowExt as _,
+    v_flex, WindowExt as _,
 };
 
 type Named = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -100,4 +100,77 @@ pub fn confirm(
                 ),
         )
     });
+}
+
+type Answered = Rc<dyn Fn(Vec<(String, String)>, &mut Window, &mut App)>;
+
+/// Asks for a value for each of `names`.
+pub fn questions(
+    title: &'static str,
+    names: Vec<String>,
+    ok: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+    on_ok: impl Fn(Vec<(String, String)>, &mut Window, &mut App) + 'static,
+) {
+    let inputs: Vec<_> = names
+        .iter()
+        .map(|_| cx.new(|cx| InputState::new(window, cx).placeholder("Value")))
+        .collect();
+    let on_ok: Answered = Rc::new(on_ok);
+    let finish = {
+        let (names, inputs) = (names.clone(), inputs.clone());
+        Rc::new(move |window: &mut Window, cx: &mut App| {
+            let answers = names
+                .iter()
+                .zip(&inputs)
+                .map(|(name, input)| (name.clone(), input.read(cx).value().to_string()))
+                .collect();
+            window.close_dialog(cx);
+            on_ok(answers, window, cx);
+        })
+    };
+    for input in &inputs {
+        let enter = finish.clone();
+        window
+            .subscribe(input, cx, move |_, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && window.has_active_dialog(cx) {
+                    enter(window, cx);
+                }
+            })
+            .detach();
+    }
+    let fields = inputs.clone();
+    window.open_dialog(cx, move |dialog, _, _| {
+        let finish = finish.clone();
+        dialog
+            .title(title)
+            .child(
+                v_flex()
+                    .gap_2()
+                    .children(names.iter().zip(&fields).map(|(name, input)| {
+                        v_flex()
+                            .child(div().pb_1().child(SharedString::from(name.clone())))
+                            .child(Input::new(input))
+                    })),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("cancel")
+                            .outline()
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("ok")
+                            .primary()
+                            .label(ok)
+                            .on_click(move |_, window, cx| finish(window, cx)),
+                    ),
+            )
+    });
+    if let Some(first) = inputs.first() {
+        first.update(cx, |input, cx| input.focus(window, cx));
+    }
 }

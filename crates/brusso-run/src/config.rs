@@ -27,6 +27,10 @@ pub struct Settings {
     pub sidebar_hidden: bool,
     /// Collections opened before, newest first.
     pub recent: Vec<PathBuf>,
+    /// The environment last chosen in each collection.
+    pub environments: BTreeMap<PathBuf, String>,
+    /// The chosen global environment.
+    pub global_environment: Option<String>,
 }
 
 impl Default for Settings {
@@ -42,6 +46,8 @@ impl Default for Settings {
             vertical: false,
             sidebar_hidden: false,
             recent: Vec::new(),
+            environments: BTreeMap::new(),
+            global_environment: None,
         }
     }
 }
@@ -51,6 +57,38 @@ impl Settings {
         self.recent.retain(|p| p != collection);
         self.recent.insert(0, collection.to_path_buf());
         self.recent.truncate(MAX_RECENT);
+    }
+}
+
+/// Variables that every collection sees. They are kept in Brusso's settings
+/// folder, which only the user can read.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GlobalEnvironment {
+    pub name: String,
+    pub variables: Vec<GlobalVariable>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GlobalVariable {
+    pub name: String,
+    pub value: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl GlobalEnvironment {
+    /// The enabled variables.
+    pub fn values(&self) -> Vec<(String, String)> {
+        self.variables
+            .iter()
+            .filter(|v| v.enabled && !v.name.is_empty())
+            .map(|v| (v.name.clone(), v.value.clone()))
+            .collect()
     }
 }
 
@@ -108,6 +146,14 @@ impl Store {
 
     pub fn save_settings(&self, settings: &Settings) -> std::io::Result<()> {
         self.write("config.json", settings)
+    }
+
+    pub fn globals(&self) -> Vec<GlobalEnvironment> {
+        self.read("globals.json")
+    }
+
+    pub fn save_globals(&self, globals: &[GlobalEnvironment]) -> std::io::Result<()> {
+        self.write("globals.json", &globals)
     }
 
     pub fn secrets(&self) -> Secrets {

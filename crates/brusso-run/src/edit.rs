@@ -439,3 +439,23 @@ pub fn save_environment(
     }
     Ok(())
 }
+
+/// Sets or clears the environment `name` inherits from.
+pub fn set_environment_parent(root: &Path, name: &str, parent: Option<&str>) -> io::Result<()> {
+    let file = environment_file(root, name)?;
+    let (source, mut document) = read_source(&file).map_err(io::Error::other)?;
+    document
+        .nodes
+        .retain(|n| !matches!(&n.item, Item::Directive { key, .. } if key == "extends"));
+    if let Some(parent) = parent {
+        document.nodes.push(Node {
+            blank_lines_before: usize::from(!document.nodes.is_empty()),
+            item: Item::Directive {
+                key: "extends".to_string(),
+                value: parent.to_string(),
+            },
+        });
+    }
+    save::save(&file, &document, &source, false).map_err(io::Error::other)?;
+    Ok(())
+}

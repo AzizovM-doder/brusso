@@ -2,6 +2,7 @@
 //! scripts, the exchange, then post-response variables, scripts, assertions
 //! and tests.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -16,6 +17,7 @@ use brusso_script::{
 use serde_json::{Map, Value};
 use tokio::runtime::Handle;
 
+use crate::codegen;
 use crate::collection::{self, read_document};
 use crate::draft;
 use crate::inherit::Chain;
@@ -30,7 +32,9 @@ pub struct State(Arc<Mutex<Stored>>);
 #[derive(Debug, Default)]
 struct Stored {
     runtime: Map<String, Value>,
-    global: Map<String, Value>,
+    /// `bru.setGlobalEnvVar` changes, under one empty key; `null` is a
+    /// deleted name.
+    global: std::collections::HashMap<&'static str, Map<String, Value>>,
     /// `bru.setEnvVar` changes per environment; `None` is a deleted name.
     env: std::collections::HashMap<String, Map<String, Value>>,
     collection: std::collections::HashMap<PathBuf, Map<String, Value>>,
@@ -90,6 +94,10 @@ pub struct Context {
     pub environment: Option<Environment>,
     /// Values of the environment's secret variables, which are not in the file.
     pub secrets: Vec<(String, String)>,
+    /// The variables of the chosen global environment.
+    pub global: Vec<(String, String)>,
+    /// Answers to the `{{?name}}` questions, by `?name`.
+    pub prompts: Vec<(String, String)>,
     pub state: State,
     /// Whether scripts, assertions and tests run at all.
     pub scripts: bool,
@@ -106,6 +114,8 @@ impl Context {
             env_name: None,
             environment: None,
             secrets: Vec::new(),
+            global: Vec::new(),
+            prompts: Vec::new(),
             state: State::default(),
             scripts: true,
             timeout_ms: 0,
@@ -204,8 +214,10 @@ fn scopes(context: &Context, chain: &Chain, request: &Document) -> Scopes {
     );
     env.extend(pairs(context.secrets.clone()));
     overlay(&mut env, stored.env.get(&env_name));
+    let mut global = pairs(context.global.clone());
+    overlay(&mut global, stored.global.get(""));
     Scopes {
-        global: stored.global.clone(),
+        global,
         collection,
         env,
         folder: pairs(chain.folders.iter().flat_map(|d| enabled(d.request_vars()))),
@@ -221,7 +233,11 @@ fn remember(context: &Context, before: &Scopes, after: &Scopes) {
     let root = context.root.clone().unwrap_or_default();
     let mut stored = context.state.lock();
     stored.runtime = after.runtime.clone();
-    stored.global = after.global.clone();
+    record(
+        stored.global.entry("").or_default(),
+        &before.global,
+        &after.global,
+    );
     record(
         stored.env.entry(env_name).or_default(),
         &before.env,
@@ -253,6 +269,33 @@ fn variables(scopes: &Scopes) -> Variables {
             .map(|(n, v)| (format!("process.env.{n}"), text_of(v))),
     );
     all
+}
+
+/// A variable a request can use, and where its value comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariableInfo {
+    pub name: String,
+    pub value: String,
+    pub source: &'static str,
+    pub secret: bool,
+}
+
+/// The labels of the `{{?label}}` questions in `text`, in order.
+pub fn prompt_names(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        rest = &rest[start + 2..];
+        let Some(end) = rest.find("}}") else {
+            break;
+        };
+        if let Some(name) = rest[..end].trim().strip_prefix('?') {
+            if !name.is_empty() && !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
 }
 
 const TEXT_MODES: [&str; 4] = ["json", "text", "xml", "sparql"];
@@ -456,6 +499,86 @@ impl Host for ScriptHost {
 }
 
 impl Context {
+    /// What `{{name}}` can stand for in `request`, whose file is `path`,
+    /// before any script runs. Later scopes replace earlier ones.
+    pub fn variable_list(&self, path: &Path, request: &Document) -> Vec<VariableInfo> {
+        let chain = match &self.root {
+            Some(root) => Chain::load(root, path),
+            None => Chain::default(),
+        };
+        let scopes = scopes(self, &chain, request);
+        let secret = |name: &str| self.secrets.iter().any(|(n, _)| n == name);
+        let mut all: BTreeMap<String, VariableInfo> = BTreeMap::new();
+        let layers = [
+            ("global", &scopes.global),
+            ("collection", &scopes.collection),
+            ("environment", &scopes.env),
+            ("folder", &scopes.folder),
+            ("request", &scopes.request),
+            ("runtime", &scopes.runtime),
+        ];
+        for (source, layer) in layers {
+            for (name, value) in layer {
+                all.insert(
+                    name.clone(),
+                    VariableInfo {
+                        name: name.clone(),
+                        value: text_of(value),
+                        source,
+                        secret: source == "environment" && secret(name),
+                    },
+                );
+            }
+        }
+        for (name, value) in &scopes.process_env {
+            let name = format!("process.env.{name}");
+            all.insert(
+                name.clone(),
+                VariableInfo {
+                    name,
+                    value: text_of(value),
+                    source: ".env",
+                    secret: true,
+                },
+            );
+        }
+        all.into_values().collect()
+    }
+
+    /// The questions to answer before `request` can be sent: `{{?label}}` in
+    /// it, in the settings it inherits or in the values of its variables.
+    pub fn prompts_of(&self, path: &Path, request: &Document) -> Vec<String> {
+        let chain = match &self.root {
+            Some(root) => Chain::load(root, path),
+            None => Chain::default(),
+        };
+        let mut text = chain.apply(request).to_bru().unwrap_or_default();
+        for variable in self.variable_list(path, request) {
+            text.push('\n');
+            text.push_str(&variable.value);
+        }
+        prompt_names(&text)
+    }
+
+    /// `request` as code, with the variables it has before any script runs.
+    pub fn snippet(
+        &self,
+        path: &Path,
+        request: &Document,
+        language: codegen::Language,
+    ) -> Result<String, String> {
+        let chain = match &self.root {
+            Some(root) => Chain::load(root, path),
+            None => Chain::default(),
+        };
+        let effective = chain.apply(request);
+        let mut values = variables(&scopes(self, &chain, request));
+        values.extend(self.prompts.clone());
+        let prepared =
+            prepare_in(&effective, &values, self.root.as_deref()).map_err(|e| e.to_string())?;
+        Ok(codegen::generate(&prepared.request, language))
+    }
+
     /// Runs `request`, whose file is `path`. Needs a Tokio runtime.
     pub async fn execute(&self, path: &Path, request: &Document) -> Outcome {
         self.execute_nested(path, request, 0).await
@@ -542,7 +665,9 @@ impl Context {
                 &self.timeout_ms.to_string(),
             );
         }
-        let prepared = prepare_in(&effective, &variables(&input.vars), self.root.as_deref());
+        let mut values = variables(&input.vars);
+        values.extend(self.prompts.clone());
+        let prepared = prepare_in(&effective, &values, self.root.as_deref());
         let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {

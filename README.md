@@ -89,6 +89,20 @@ cargo build --release -p brusso-ui
   secret-ҳои environment нусха намешавад; OpenAPI дар як роҳ ва метод танҳо як
   request медорад.
 
+**Variable-ҳо**
+
+- `{{name}}` дар URL ва body ранг мегирад (сурх: қимат надорад). Дар body hover
+  қиматро нишон медиҳад ва пас аз `{{` номҳо пешниҳод мешаванд.
+- Зери URL рӯйхати variable-ҳои request: клик кунед, то қиматро ба environment
+  нависед. Матни интихобшудаи response-ро ҳам ба variable гирифтан мумкин
+  (`⋯` → **Save selection as variable…**).
+- Global environment (барои ҳама collection-ҳо, дар папкаи танзимоти Brusso),
+  `extends` байни environment-ҳо, environment-и охирин нигоҳ дошта мешавад.
+- `{{$guid}}`, `{{$randomEmail}}` ва монанди онҳо; `{{?ном}}` пеш аз Send
+  қиматро мепурсад.
+- **Generate code** (`<>` дар паҳлӯи Send): cURL, JavaScript (fetch, axios),
+  Python, Go. Digest, NTLM, AWS v4, OAuth ва файлҳои бинарӣ дар код нестанд.
+
 **Барнома**
 
 - Сарлавҳаи худӣ бо тугмаҳои тиреза (GNOME дар Wayland ба барнома чорчӯба

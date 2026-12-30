@@ -16,3 +16,4 @@ pub use client::{Body, Client, ClientBuilder, HttpError, Options, Request, Respo
 pub use interpolate::{interpolate, Interpolated, Variables};
 pub use multipart::{Part, PartData};
 pub use prepare::{prepare, prepare_in, strip_json_comments, variables, PrepareError, Prepared};
+pub use util::DYNAMIC_VARIABLES;

@@ -2,7 +2,11 @@
 //! folder, never in the collection.
 
 use brusso_bru::KeyValue;
-use brusso_run::{collection::Collection, edit};
+use brusso_run::{
+    collection::Collection,
+    config::{GlobalEnvironment, GlobalVariable},
+    edit,
+};
 use gpui::{
     div, prelude::FluentBuilder as _, px, AppContext as _, Context, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -10,7 +14,9 @@ use gpui::{
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex, ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
+    h_flex,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    v_flex, ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
 };
 
 use super::{
@@ -27,6 +33,10 @@ pub struct EnvEditor {
     session: Entity<Session>,
     names: Vec<String>,
     selected: Option<String>,
+    /// Editing the global environments instead of the collection's.
+    global: bool,
+    /// The environment the selected one inherits from.
+    parent: Option<String>,
     variables: Entity<RowsEditor>,
     secrets: Entity<RowsEditor>,
     edited: bool,
@@ -53,6 +63,8 @@ impl EnvEditor {
             session,
             names: Vec::new(),
             selected: None,
+            global: false,
+            parent: None,
             variables,
             secrets,
             edited: false,
@@ -70,34 +82,57 @@ impl EnvEditor {
     /// Reads the environments again and shows `name`, or the first one.
     pub fn load(&mut self, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        let environments = session
-            .root
-            .as_ref()
-            .and_then(|root| Collection::open(root).ok())
-            .map(|c| c.environments)
-            .unwrap_or_default();
-        self.names = environments.iter().map(|e| e.name.clone()).collect();
-        let found = environments
-            .iter()
-            .find(|e| Some(&e.name) == name.as_ref())
-            .or_else(|| environments.first());
-        self.selected = found.map(|e| e.name.clone());
-        let (variables, mut secrets) = found
-            .map(|e| {
-                (
-                    e.environment.variables.clone(),
-                    e.environment.secrets.clone(),
-                )
-            })
-            .unwrap_or_default();
-        if let Some(name) = &self.selected {
-            let values = session.secret_values(name);
-            for secret in &mut secrets {
-                if let Some((_, value)) = values.iter().find(|(n, _)| *n == secret.name) {
-                    secret.value = value.clone();
+        let (variables, secrets) = if self.global {
+            self.names = session.globals.iter().map(|g| g.name.clone()).collect();
+            let found = session
+                .globals
+                .iter()
+                .find(|g| Some(&g.name) == name.as_ref())
+                .or_else(|| session.globals.first());
+            self.selected = found.map(|g| g.name.clone());
+            self.parent = None;
+            let variables = found
+                .into_iter()
+                .flat_map(|g| &g.variables)
+                .map(|v| KeyValue {
+                    name: v.name.clone(),
+                    value: v.value.clone(),
+                    enabled: v.enabled,
+                })
+                .collect();
+            (variables, Vec::new())
+        } else {
+            let environments = session
+                .root
+                .as_ref()
+                .and_then(|root| Collection::open(root).ok())
+                .map(|c| c.environments)
+                .unwrap_or_default();
+            self.names = environments.iter().map(|e| e.name.clone()).collect();
+            let found = environments
+                .iter()
+                .find(|e| Some(&e.name) == name.as_ref())
+                .or_else(|| environments.first());
+            self.selected = found.map(|e| e.name.clone());
+            self.parent = found.and_then(|e| e.extends.clone());
+            let (variables, mut secrets) = found
+                .map(|e| {
+                    (
+                        e.environment.variables.clone(),
+                        e.environment.secrets.clone(),
+                    )
+                })
+                .unwrap_or_default();
+            if let Some(name) = &self.selected {
+                let values = session.secret_values(name);
+                for secret in &mut secrets {
+                    if let Some((_, value)) = values.iter().find(|(n, _)| *n == secret.name) {
+                        secret.value = value.clone();
+                    }
                 }
             }
-        }
+            (variables, secrets)
+        };
         self.variables
             .update(cx, |e, cx| e.set(&variables, window, cx));
         self.secrets.update(cx, |e, cx| e.set(&secrets, window, cx));
@@ -106,14 +141,54 @@ impl EnvEditor {
         cx.notify();
     }
 
+    /// Writes the global environments, and tells the rest of the application.
+    fn store_globals(&mut self, cx: &mut Context<Self>) -> bool {
+        let stored = self.session.update(cx, |session, cx| {
+            cx.notify();
+            session.store.save_globals(&session.globals)
+        });
+        self.error = stored.err().map(|e| format!("Not saved: {e}"));
+        cx.emit(Saved);
+        cx.notify();
+        self.error.is_none()
+    }
+
+    fn save_global(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        let variables: Vec<GlobalVariable> = self
+            .variables
+            .read(cx)
+            .values(cx)
+            .into_iter()
+            .filter(|v| !v.name.is_empty())
+            .map(|v| GlobalVariable {
+                name: v.name,
+                value: v.value,
+                enabled: v.enabled,
+            })
+            .collect();
+        self.session.update(cx, |session, _| {
+            if let Some(found) = session.globals.iter_mut().find(|g| g.name == name) {
+                found.variables = variables;
+            }
+        });
+        let saved = self.store_globals(cx);
+        self.edited = !saved;
+        saved
+    }
+
     pub fn save(&mut self, cx: &mut Context<Self>) -> bool {
         let (Some(name), Some(root)) = (self.selected.clone(), self.session.read(cx).root.clone())
         else {
             return true;
         };
+        if self.global {
+            return self.save_global(&name, cx);
+        }
         let variables = self.variables.read(cx).values(cx);
         let secrets = self.secrets.read(cx).values(cx);
-        if let Err(error) = edit::save_environment(&root, &name, &variables, &secrets) {
+        let written = edit::save_environment(&root, &name, &variables, &secrets)
+            .and_then(|()| edit::set_environment_parent(&root, &name, self.parent.as_deref()));
+        if let Err(error) = written {
             self.error = Some(format!("Not saved: {error}"));
             cx.notify();
             return false;
@@ -141,6 +216,22 @@ impl EnvEditor {
     }
 
     fn create(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.global {
+            if self.names.contains(&name) {
+                self.error = Some("this environment already exists".to_string());
+                cx.notify();
+                return;
+            }
+            self.session.update(cx, |session, _| {
+                session.globals.push(GlobalEnvironment {
+                    name: name.clone(),
+                    variables: Vec::new(),
+                });
+            });
+            self.store_globals(cx);
+            self.load(Some(name), window, cx);
+            return;
+        }
         let Some(root) = self.session.read(cx).root.clone() else {
             return;
         };
@@ -164,6 +255,18 @@ impl EnvEditor {
     }
 
     fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.global {
+            let name = self.selected.clone().unwrap_or_default();
+            self.session.update(cx, |session, _| {
+                session.globals.retain(|g| g.name != name);
+                if session.settings.global_environment.as_ref() == Some(&name) {
+                    session.choose_global(None);
+                }
+            });
+            self.store_globals(cx);
+            self.load(None, window, cx);
+            return;
+        }
         let (Some(name), Some(root)) = (self.selected.clone(), self.session.read(cx).root.clone())
         else {
             return;
@@ -185,6 +288,55 @@ impl EnvEditor {
                 cx.notify();
             }
         }
+    }
+
+    fn switch(&mut self, global: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.global != global && (!self.edited || self.save(cx)) {
+            self.global = global;
+            let current = if global {
+                self.session.read(cx).global().map(|g| g.name.clone())
+            } else {
+                self.session.read(cx).env_name.clone()
+            };
+            self.load(current, window, cx);
+        }
+    }
+
+    /// The "Inherits from" menu of a collection environment.
+    fn parent_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity();
+        let current = self.parent.clone();
+        let choices: Vec<String> = self
+            .names
+            .iter()
+            .filter(|n| Some(*n) != self.selected.as_ref())
+            .cloned()
+            .collect();
+        let label = current.clone().unwrap_or_else(|| "nothing".to_string());
+        Button::new("environment-parent")
+            .ghost()
+            .xsmall()
+            .dropdown_caret(true)
+            .label(format!("Inherits from {label}"))
+            .dropdown_menu(move |mut menu, _, _| {
+                for choice in std::iter::once(None).chain(choices.iter().cloned().map(Some)) {
+                    let this = this.clone();
+                    let checked = current == choice;
+                    menu = menu.item(
+                        PopupMenuItem::new(choice.clone().unwrap_or_else(|| "Nothing".into()))
+                            .checked(checked)
+                            .on_click(move |_, _, cx| {
+                                let choice = choice.clone();
+                                this.update(cx, |this, cx| {
+                                    this.parent = choice;
+                                    this.edited = true;
+                                    cx.notify();
+                                })
+                            }),
+                    );
+                }
+                menu
+            })
     }
 
     fn select(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -210,6 +362,18 @@ impl Render for EnvEditor {
                 .gap_1()
                 .border_r_1()
                 .border_color(border)
+                .child(h_flex().gap_1().pb_1().children(
+                    [(false, "Collection"), (true, "Global")].map(|(global, label)| {
+                        Button::new(label)
+                            .ghost()
+                            .xsmall()
+                            .selected(self.global == global)
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.switch(global, window, cx)
+                            }))
+                    }),
+                ))
                 .children(self.names.iter().enumerate().map(|(index, name)| {
                     let name = name.clone();
                     Button::new(("environment", index))
@@ -297,13 +461,22 @@ impl Render for EnvEditor {
                                     })),
                             ),
                     )
+                    .when(!self.global, |this| this.child(self.parent_menu(cx)))
                     .child(div().pt_2().text_color(muted).child("Variables"))
                     .child(self.variables.clone())
-                    .child(div().pt_3().text_color(muted).child(
-                        "Secrets (values stay on this computer, unencrypted, \
+                    .when(!self.global, |this| {
+                        this.child(div().pt_3().text_color(muted).child(
+                            "Secrets (values stay on this computer, unencrypted, \
                              outside the collection)",
-                    ))
-                    .child(self.secrets.clone()),
+                        ))
+                        .child(self.secrets.clone())
+                    })
+                    .when(self.global, |this| {
+                        this.child(div().pt_3().text_color(muted).child(
+                            "Global variables are seen by every collection and stay on \
+                             this computer, unencrypted.",
+                        ))
+                    }),
             });
 
         h_flex().size_full().items_start().child(list).child(editor)

@@ -38,6 +38,9 @@ impl BrussoApp {
         let label = selected
             .clone()
             .unwrap_or_else(|| "No Environment".to_string());
+        let session = self.session.read(cx);
+        let globals: Vec<String> = session.globals.iter().map(|g| g.name.clone()).collect();
+        let global = session.global().map(|g| g.name.clone());
         Button::new("environment")
             .outline()
             .small()
@@ -60,6 +63,21 @@ impl BrussoApp {
                                 this.update(cx, |this, cx| this.select_environment(index, cx))
                             }),
                     );
+                }
+                if !globals.is_empty() {
+                    menu = menu.separator().label("Global environment");
+                    for name in std::iter::once(None).chain(globals.iter().cloned().map(Some)) {
+                        let this = view.clone();
+                        let checked = global == name;
+                        menu = menu.item(
+                            PopupMenuItem::new(name.clone().unwrap_or_else(|| "None".into()))
+                                .checked(checked)
+                                .on_click(move |_, _, cx| {
+                                    let name = name.clone();
+                                    this.update(cx, |this, cx| this.select_global(name, cx))
+                                }),
+                        );
+                    }
                 }
                 let this = view.clone();
                 menu.separator()

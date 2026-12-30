@@ -158,26 +158,146 @@ pub(crate) fn uuid() -> String {
     )
 }
 
-/// Bruno's `{{$name}}` variables. `None` if the name is not one of them.
+/// The `{{$name}}` variables Brusso generates, with the names Bruno and Postman
+/// use for them.
+pub const DYNAMIC_VARIABLES: &[&str] = &[
+    "$guid",
+    "$randomUUID",
+    "$timestamp",
+    "$isoTimestamp",
+    "$randomInt",
+    "$randomBoolean",
+    "$randomAlphaNumeric",
+    "$randomNanoId",
+    "$randomEmail",
+    "$randomFirstName",
+    "$randomLastName",
+    "$randomFullName",
+    "$randomUserName",
+    "$randomPassword",
+    "$randomPhoneNumber",
+    "$randomCity",
+    "$randomCountry",
+    "$randomStreetAddress",
+    "$randomCompanyName",
+    "$randomWord",
+    "$randomWords",
+    "$randomLoremSentence",
+    "$randomUrl",
+    "$randomDomainName",
+    "$randomIP",
+    "$randomIPV6",
+    "$randomColor",
+    "$randomHexColor",
+    "$randomPrice",
+];
+
+const FIRST_NAMES: [&str; 12] = [
+    "Ali", "Amina", "Daniel", "Elena", "Farrukh", "Grace", "Hugo", "Iris", "Jamshed", "Lola",
+    "Maya", "Noah",
+];
+const LAST_NAMES: [&str; 12] = [
+    "Ahmadov", "Brown", "Costa", "Davis", "Karimov", "Lee", "Meyer", "Novak", "Okafor", "Rahimova",
+    "Silva", "Tanaka",
+];
+const CITIES: [&str; 10] = [
+    "Dushanbe", "London", "Tokyo", "Berlin", "Nairobi", "Lima", "Toronto", "Madrid", "Seoul",
+    "Cairo",
+];
+const COUNTRIES: [&str; 10] = [
+    "Tajikistan",
+    "France",
+    "Japan",
+    "Brazil",
+    "Kenya",
+    "Canada",
+    "Spain",
+    "India",
+    "Egypt",
+    "Norway",
+];
+const WORDS: [&str; 16] = [
+    "alpha", "bridge", "cedar", "delta", "ember", "forest", "granite", "harbor", "island",
+    "juniper", "lantern", "meadow", "orbit", "prairie", "river", "summit",
+];
+const COLORS: [&str; 10] = [
+    "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "black", "white",
+];
+
+/// The value of `{{$name}}`. `None` if the name is not one of them.
 pub(crate) fn dynamic_variable(name: &str) -> Option<String> {
     let mut rng = rand::thread_rng();
+    let mut pick = |list: &[&str]| list[rng.gen_range(0..list.len())].to_string();
+    let value = match name {
+        "$randomFirstName" => pick(&FIRST_NAMES),
+        "$randomLastName" => pick(&LAST_NAMES),
+        "$randomFullName" => format!("{} {}", pick(&FIRST_NAMES), pick(&LAST_NAMES)),
+        "$randomCity" => pick(&CITIES),
+        "$randomCountry" => pick(&COUNTRIES),
+        "$randomWord" => pick(&WORDS),
+        "$randomWords" => format!("{} {} {}", pick(&WORDS), pick(&WORDS), pick(&WORDS)),
+        "$randomLoremSentence" => {
+            let mut sentence: Vec<String> = (0..6).map(|_| pick(&WORDS)).collect();
+            sentence[0][..1].make_ascii_uppercase();
+            format!("{}.", sentence.join(" "))
+        }
+        "$randomColor" => pick(&COLORS),
+        "$randomCompanyName" => format!("{} {}", pick(&LAST_NAMES), pick(&["LLC", "Inc", "Group"])),
+        "$randomDomainName" => format!("{}.example", pick(&WORDS)),
+        "$randomUrl" => format!("https://{}.example", pick(&WORDS)),
+        "$randomUserName" => format!(
+            "{}_{}",
+            pick(&FIRST_NAMES).to_lowercase(),
+            rand::thread_rng().gen_range(10..1000)
+        ),
+        "$randomStreetAddress" => {
+            let street = pick(&WORDS);
+            format!("{} {street} street", rand::thread_rng().gen_range(1..300))
+        }
+        other => return other_variable(other),
+    };
+    Some(value)
+}
+
+fn other_variable(name: &str) -> Option<String> {
+    let mut rng = rand::thread_rng();
+    let alphanumeric = |rng: &mut rand::rngs::ThreadRng, length: usize| -> String {
+        (0..length)
+            .map(|_| char::from(rng.sample(rand::distributions::Alphanumeric)))
+            .collect()
+    };
     Some(match name {
         "$guid" | "$randomUUID" => uuid(),
         "$timestamp" => unix_seconds().to_string(),
         "$isoTimestamp" => Utc::now().iso(),
         "$randomInt" => rng.gen_range(0..1000).to_string(),
         "$randomBoolean" => rng.gen_bool(0.5).to_string(),
-        "$randomAlphaNumeric" => {
-            char::from(rng.sample(rand::distributions::Alphanumeric)).to_string()
-        }
-        "$randomNanoId" => (0..21)
-            .map(|_| char::from(rng.sample(rand::distributions::Alphanumeric)))
-            .collect(),
+        "$randomAlphaNumeric" => alphanumeric(&mut rng, 1),
+        "$randomNanoId" => alphanumeric(&mut rng, 21),
+        "$randomPassword" => alphanumeric(&mut rng, 16),
         "$randomEmail" => format!(
             "user{}@example.{}",
             rng.gen_range(1000..100_000),
             ["com", "org", "net"][rng.gen_range(0..3)]
         ),
+        "$randomPhoneNumber" => format!(
+            "+1-555-{:03}-{:04}",
+            rng.gen_range(0..1000),
+            rng.gen_range(0..10_000)
+        ),
+        "$randomIP" => format!(
+            "{}.{}.{}.{}",
+            rng.gen_range(1..224),
+            rng.gen_range(0..256),
+            rng.gen_range(0..256),
+            rng.gen_range(1..255)
+        ),
+        "$randomIPV6" => (0..8)
+            .map(|_| format!("{:x}", rng.gen_range(0..=0xffff_u32)))
+            .collect::<Vec<_>>()
+            .join(":"),
+        "$randomHexColor" => format!("#{:06x}", rng.gen_range(0..=0xff_ffff_u32)),
+        "$randomPrice" => format!("{}.{:02}", rng.gen_range(1..1000), rng.gen_range(0..100)),
         _ => return None,
     })
 }
@@ -185,6 +305,15 @@ pub(crate) fn dynamic_variable(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_listed_dynamic_variable_has_a_value() {
+        for name in DYNAMIC_VARIABLES {
+            let value = dynamic_variable(name);
+            assert!(value.is_some_and(|v| !v.is_empty()), "{name}");
+        }
+        assert_eq!(dynamic_variable("$nope"), None);
+    }
 
     #[test]
     fn dates_and_hashes() {

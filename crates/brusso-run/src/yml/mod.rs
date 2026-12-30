@@ -17,6 +17,8 @@ use brusso_bru::Document;
 
 use model::Model;
 
+use crate::collection::Manifest;
+
 /// What a file holds, which decides where things are in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -158,25 +160,23 @@ pub(crate) fn new_environment(name: &str) -> Result<String, String> {
     emit::emit(&pairs([("name", name.into())]))
 }
 
-/// The name of the collection and whether its scripts run sequentially.
-pub(crate) fn manifest(text: &str) -> (Option<String>, bool) {
+/// What `opencollection.yml` says about how requests run.
+pub(crate) fn manifest(text: &str) -> Manifest {
     let Ok(root) = parse(text) else {
-        return (None, false);
+        return Manifest::default();
     };
     let root = Value::Mapping(root);
-    let name = root
-        .get("info")
-        .and_then(|i| i.get("name"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let sequential = root
-        .get("extensions")
-        .and_then(|e| e.get("bruno"))
-        .and_then(|b| b.get("scripts"))
-        .and_then(|s| s.get("flow"))
-        .and_then(Value::as_str)
-        == Some("sequential");
-    (name, sequential)
+    let bruno = root.get("extensions").and_then(|e| e.get("bruno"));
+    let string = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
+    Manifest {
+        name: string(root.get("info").and_then(|i| i.get("name"))),
+        sequential_scripts: bruno
+            .and_then(|b| b.get("scripts"))
+            .and_then(|s| s.get("flow"))
+            .and_then(Value::as_str)
+            == Some("sequential"),
+        default_environment: string(bruno.and_then(|b| b.get("defaultEnvironment"))),
+    }
 }
 
 /// A scalar as the text Brusso shows. Typed values (`{type, data}`) give

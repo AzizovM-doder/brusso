@@ -5,7 +5,10 @@ use std::path::PathBuf;
 
 use brusso_bru::Environment;
 use brusso_http::Client;
-use brusso_run::config::{Secrets, Settings, Store};
+use brusso_run::{
+    collection::{self, EnvironmentFile},
+    config::{GlobalEnvironment, Secrets, Settings, Store},
+};
 
 pub struct Session {
     pub store: Store,
@@ -18,7 +21,11 @@ pub struct Session {
     pub root: Option<PathBuf>,
     pub collection_name: String,
     pub env_name: Option<String>,
+    /// The chosen environment with what it inherits.
     pub environment: Option<Environment>,
+    /// The chosen environment and those it extends.
+    pub env_chain: Vec<String>,
+    pub globals: Vec<GlobalEnvironment>,
 }
 
 impl Session {
@@ -35,7 +42,10 @@ impl Session {
             collection_name: String::new(),
             env_name: None,
             environment: None,
+            env_chain: Vec::new(),
+            globals: Vec::new(),
         };
+        session.globals = session.store.globals();
         session.rebuild_client();
         session
     }
@@ -70,6 +80,46 @@ impl Session {
             .unwrap_or_default()
     }
 
+    /// Makes `name` the environment requests run in.
+    pub fn choose_environment(
+        &mut self,
+        environments: &[EnvironmentFile],
+        name: Option<&str>,
+        remember: bool,
+    ) {
+        let resolved = name.and_then(|n| collection::resolve_environment(environments, n));
+        self.env_name = resolved.as_ref().and_then(|r| r.chain.first().cloned());
+        self.env_chain = resolved
+            .as_ref()
+            .map(|r| r.chain.clone())
+            .unwrap_or_default();
+        self.environment = resolved.map(|r| r.environment);
+        if let (true, Some(root)) = (remember, &self.root) {
+            match &self.env_name {
+                Some(name) => {
+                    self.settings
+                        .environments
+                        .insert(root.clone(), name.clone());
+                }
+                None => {
+                    self.settings.environments.remove(root);
+                }
+            }
+            let _ = self.store.save_settings(&self.settings);
+        }
+    }
+
+    /// The chosen global environment, if it still exists.
+    pub fn global(&self) -> Option<&GlobalEnvironment> {
+        let name = self.settings.global_environment.as_ref()?;
+        self.globals.iter().find(|g| &g.name == name)
+    }
+
+    pub fn choose_global(&mut self, name: Option<String>) {
+        self.settings.global_environment = name;
+        let _ = self.store.save_settings(&self.settings);
+    }
+
     /// Everything a request needs to run.
     pub fn context(&self) -> Result<brusso_run::Context, String> {
         let client = self.client.clone().ok_or_else(|| {
@@ -81,14 +131,26 @@ impl Session {
         context.collection_name = self.collection_name.clone();
         context.env_name = self.env_name.clone();
         context.environment = self.environment.clone();
-        if let Some(name) = &self.env_name {
-            let secrets = self.environment.iter().flat_map(|e| &e.secrets);
-            context.secrets = self
-                .secret_values(name)
-                .into_iter()
-                .filter(|(n, _)| secrets.clone().any(|s| s.enabled && s.name == *n))
-                .collect();
+        let secrets: Vec<&str> = self
+            .environment
+            .iter()
+            .flat_map(|e| &e.secrets)
+            .filter(|s| s.enabled)
+            .map(|s| s.name.as_str())
+            .collect();
+        // Inherited environments first, so that the chosen one wins.
+        for environment in self.env_chain.iter().rev() {
+            for (name, value) in self.secret_values(environment) {
+                if secrets.contains(&name.as_str()) {
+                    context.secrets.retain(|(n, _)| *n != name);
+                    context.secrets.push((name, value));
+                }
+            }
         }
+        context.global = self
+            .global()
+            .map(GlobalEnvironment::values)
+            .unwrap_or_default();
         context.state = self.state.clone();
         context.scripts = self.settings.scripts;
         context.timeout_ms = self.settings.timeout_ms;

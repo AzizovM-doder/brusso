@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use brusso_bru::{Document, KeyValue};
-use brusso_run::Outcome;
+use brusso_run::{collection::Collection, edit, Outcome};
 use std::sync::Arc;
 
 use gpui::{
@@ -18,7 +18,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex, h_resizable,
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState, TextDecorationCollection},
     menu::{DropdownMenu as _, PopupMenuItem},
     resizable_panel,
     tab::{Tab, TabBar},
@@ -29,10 +29,12 @@ use gpui_kit_assets::IconName;
 
 use super::{
     auth::{self, Kind},
+    code, dialogs,
     multipart::MultipartEditor,
     rows::{RowsChanged, RowsEditor},
     session::Session,
     theme,
+    vars::{self, Known, Meaning},
 };
 use crate::{draft, response, runner, save};
 
@@ -174,10 +176,32 @@ pub struct RequestPanel {
     /// What copying or saving the response had to say.
     response_message: Option<String>,
 
+    known: Known,
+    variables_key: Option<VariablesKey>,
+    sent: u64,
+    /// The colours of `{{…}}` in each body editor.
+    marks: Vec<(Entity<EditorState>, TextDecorationCollection)>,
+
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<Reload> for RequestPanel {}
+
+/// A variable was written into an environment.
+pub struct VariablesChanged;
+
+impl EventEmitter<VariablesChanged> for RequestPanel {}
+
+/// What the list of variables was made from.
+#[derive(PartialEq)]
+struct VariablesKey {
+    doc: Document,
+    environment: Option<brusso_bru::Environment>,
+    name: Option<String>,
+    global: Vec<(String, String)>,
+    /// Grows when a request was sent, because scripts set variables.
+    sent: u64,
+}
 
 fn language_for(mode: &str) -> &'static str {
     match mode {
@@ -508,6 +532,18 @@ impl RequestPanel {
             .collect();
 
         let response_body = cx.new(|cx| EditorState::new(window, cx).language("text"));
+        let known = Known::default();
+        let marks = [&body, &graphql, &graphql_vars]
+            .map(|editor| {
+                let marks = editor.update(cx, |state, cx| {
+                    known.attach(state, cx);
+                    state.create_decorations_collection(Vec::new(), cx)
+                });
+                (editor.clone(), marks)
+            })
+            .into();
+        // Another environment changes what the names stand for.
+        subs.push(cx.observe(&session, |_, _, cx| cx.notify()));
         let request_tab = match kind {
             FileKind::Request if mode == "none" => RequestTab::Params,
             FileKind::Request => RequestTab::Body,
@@ -551,6 +587,10 @@ impl RequestPanel {
             response_view: ResponseView::Pretty,
             preview_image: None,
             response_message: None,
+            known,
+            variables_key: None,
+            sent: 0,
+            marks,
             _subscriptions: subscriptions,
         }
     }
@@ -666,6 +706,37 @@ impl RequestPanel {
             return;
         }
         let context = self.session.read(cx).context();
+        let questions = match &context {
+            Ok(context) => context.prompts_of(&self.path, &self.doc),
+            Err(_) => Vec::new(),
+        };
+        if questions.is_empty() {
+            return self.start(context, window, cx);
+        }
+        let this = cx.entity();
+        dialogs::questions("Values for this request", questions, "Send", window, cx, {
+            move |answers, window, cx| {
+                let context = context.clone();
+                this.update(cx, |this, cx| {
+                    let context = context.map(|mut context| {
+                        context.prompts = answers
+                            .into_iter()
+                            .map(|(name, value)| (format!("?{name}"), value))
+                            .collect();
+                        context
+                    });
+                    this.start(context, window, cx);
+                })
+            }
+        });
+    }
+
+    fn start(
+        &mut self,
+        context: Result<brusso_run::Context, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (path, doc) = (self.path.clone(), self.doc.clone());
         let started = context
             .and_then(|context| runner::spawn(async move { context.execute(&path, &doc).await }));
@@ -691,7 +762,192 @@ impl RequestPanel {
         cx.notify();
     }
 
+    /// Reads the variables again when the request, the environment or what
+    /// scripts set has changed, and colours the names.
+    fn sync_variables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let key = VariablesKey {
+            doc: self.doc.clone(),
+            environment: session.environment.clone(),
+            name: session.env_name.clone(),
+            global: session.global().map(|g| g.values()).unwrap_or_default(),
+            sent: self.sent,
+        };
+        if self.variables_key.as_ref() == Some(&key) {
+            return;
+        }
+        if let Ok(context) = session.context() {
+            *self.known.0.borrow_mut() = context.variable_list(&self.path, &self.doc);
+        }
+        self.variables_key = Some(key);
+        let (accent, red) = (
+            cx.theme().primary,
+            theme::status_color(500, cx.theme().is_dark()),
+        );
+        let text = self.url.read(cx).value();
+        let decorations = self.known.decorations(&text, accent, red);
+        self.url
+            .update(cx, |input, cx| input.set_decorations(decorations, cx));
+        for (editor, marks) in &self.marks {
+            let text = editor.read(cx).value();
+            marks.set(self.known.decorations(&text, accent, red), cx);
+        }
+        let _ = window;
+    }
+
+    /// Writes `name` into the chosen environment.
+    fn set_variable(&mut self, name: String, value: String, cx: &mut Context<Self>) {
+        let result = (|| {
+            let session = self.session.read(cx);
+            let (Some(root), Some(env)) = (session.root.clone(), session.env_name.clone()) else {
+                return Err("Choose or create an environment first.".to_string());
+            };
+            let collection = Collection::open(&root).map_err(|e| e.to_string())?;
+            let file = collection
+                .environments
+                .iter()
+                .find(|e| e.name == env)
+                .ok_or("The environment file is gone.")?;
+            let mut variables = file.environment.variables.clone();
+            let secrets = file.environment.secrets.clone();
+            let secret = secrets.iter().any(|s| s.name == name);
+            if !secret {
+                match variables.iter_mut().find(|v| v.name == name) {
+                    Some(found) => {
+                        found.value = value.clone();
+                        found.enabled = true;
+                    }
+                    None => variables.push(KeyValue {
+                        name: name.clone(),
+                        value: value.clone(),
+                        enabled: true,
+                    }),
+                }
+                edit::save_environment(&root, &env, &variables, &secrets)
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok((root, env, secret))
+        })();
+        match result {
+            Err(error) => self.response_message = Some(error),
+            Ok((root, env, secret)) => {
+                if secret {
+                    let stored = self.session.update(cx, |session, _| {
+                        session
+                            .secrets
+                            .entry(root)
+                            .or_default()
+                            .entry(env.clone())
+                            .or_default()
+                            .insert(name.clone(), value);
+                        session.store.save_secrets(&session.secrets)
+                    });
+                    if let Err(error) = stored {
+                        self.response_message = Some(format!("Not saved: {error}"));
+                        cx.notify();
+                        return;
+                    }
+                }
+                self.response_message = Some(format!("`{name}` saved in {env}."));
+                self.sent += 1;
+                cx.emit(VariablesChanged);
+            }
+        }
+        cx.notify();
+    }
+
+    fn ask_variable(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        dialogs::questions(
+            "Set variable",
+            vec![name],
+            "Save",
+            window,
+            cx,
+            move |answers, _, cx| {
+                if let Some((name, value)) = answers.into_iter().next() {
+                    this.update(cx, |this, cx| this.set_variable(name, value, cx));
+                }
+            },
+        );
+    }
+
+    fn selection_to_variable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.response_body.read(cx).selected_value().to_string();
+        if value.is_empty() {
+            self.response_message = Some("Select text in the response first.".to_string());
+            cx.notify();
+            return;
+        }
+        // A quoted JSON string is its content.
+        let value = serde_json::from_str::<String>(&value).unwrap_or(value);
+        let this = cx.entity();
+        dialogs::prompt(
+            "Save selection as variable",
+            String::new(),
+            "Save",
+            window,
+            cx,
+            move |name, _, cx| {
+                let value = value.clone();
+                this.update(cx, |this, cx| this.set_variable(name, value, cx));
+            },
+        );
+    }
+
+    fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.session.read(cx).context() {
+            Ok(context) => code::open(context, self.path.clone(), self.doc.clone(), window, cx),
+            Err(error) => {
+                self.response_message = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    /// The variables the request uses, under the address.
+    fn variable_strip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let text = self.doc.to_bru().unwrap_or_default();
+        let mut names: Vec<&str> = Vec::new();
+        for placeholder in vars::placeholders(&text) {
+            if !names.contains(&placeholder.name) {
+                names.push(placeholder.name);
+            }
+        }
+        if names.is_empty() {
+            return None;
+        }
+        let muted = cx.theme().muted_foreground;
+        let red = theme::status_color(500, cx.theme().is_dark());
+        let list = self.known.0.borrow();
+        let chips: Vec<_> = names
+            .into_iter()
+            .take(12)
+            .enumerate()
+            .map(|(index, name)| {
+                let (text, missing) = match Known::meaning(&list, name) {
+                    Meaning::Value(v) => (format!("{name} = {}", vars::shown(v)), false),
+                    Meaning::Generated => (format!("{name}: generated"), false),
+                    Meaning::Asked => (format!("{name}: asked on send"), false),
+                    Meaning::Unknown => (format!("{name}: not set"), true),
+                };
+                let name = name.to_string();
+                Button::new(("variable", index))
+                    .ghost()
+                    .xsmall()
+                    .text_color(if missing { red } else { muted })
+                    .tooltip("Set in the chosen environment")
+                    .label(text)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_variable(name.clone(), window, cx)
+                    }))
+            })
+            .collect();
+        Some(h_flex().px_3().pb_1().gap_1().flex_wrap().children(chips))
+    }
+
     fn finish(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        self.sent += 1;
         self.preview_image = outcome.response.as_ref().and_then(|received| {
             let format = image_format(received.header("content-type")?)?;
             Some(Arc::new(Image::from_bytes(format, received.body.clone())))
@@ -939,6 +1195,14 @@ impl RequestPanel {
                         .flex_1()
                         .min_w_0()
                         .child(Input::new(&self.url).appearance(false)),
+                )
+                .child(
+                    Button::new("code")
+                        .ghost()
+                        .small()
+                        .icon(IconName::Code)
+                        .tooltip("Generate code")
+                        .on_click(cx.listener(|this, _, window, cx| this.show_code(window, cx))),
                 )
                 .child(
                     Button::new("save")
@@ -1508,9 +1772,19 @@ impl RequestPanel {
                         .dropdown_menu(move |menu, _, _| {
                             let (copy, save, clear) =
                                 (for_more.clone(), for_more.clone(), for_more.clone());
-                            menu.item(PopupMenuItem::new("Copy response").on_click(
-                                move |_, _, cx| copy.update(cx, |this, cx| this.copy_response(cx)),
+                            let variable = for_more.clone();
+                            menu.item(PopupMenuItem::new("Save selection as variable…").on_click(
+                                move |_, window, cx| {
+                                    variable.update(cx, |this, cx| {
+                                        this.selection_to_variable(window, cx)
+                                    })
+                                },
                             ))
+                            .item(
+                                PopupMenuItem::new("Copy response").on_click(move |_, _, cx| {
+                                    copy.update(cx, |this, cx| this.copy_response(cx))
+                                }),
+                            )
                             .item(PopupMenuItem::new("Save response to file…").on_click(
                                 move |_, window, cx| {
                                     save.update(cx, |this, cx| this.save_response(window, cx))
@@ -1788,7 +2062,10 @@ fn describe(sent: &brusso_run::Sent) -> String {
 }
 
 impl Render for RequestPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.kind == FileKind::Request {
+            self.sync_variables(window, cx);
+        }
         let border = cx.theme().border;
         let request = self.kind == FileKind::Request;
         let vertical = self.session.read(cx).settings.vertical;
@@ -1796,7 +2073,10 @@ impl Render for RequestPanel {
         v_flex()
             .size_full()
             .child(self.title_bar(cx))
-            .when(request, |this| this.child(self.url_bar(cx)))
+            .when(request, |this| {
+                this.child(self.url_bar(cx))
+                    .children(self.variable_strip(cx))
+            })
             .child(
                 div()
                     .flex_1()

@@ -2,6 +2,7 @@
 
 mod app;
 mod auth;
+mod code;
 mod dialogs;
 mod environments;
 mod icons;
@@ -14,6 +15,7 @@ mod run_view;
 mod session;
 mod settings;
 mod theme;
+mod vars;
 
 use std::path::PathBuf;
 

@@ -23,7 +23,7 @@ use super::{
     dialogs,
     environments::{EnvEditor, Saved},
     new_request, port,
-    request::{FileKind, Reload, RequestPanel},
+    request::{FileKind, Reload, RequestPanel, VariablesChanged},
     run_view::{Open, RunView},
     session::Session,
     settings, theme, CloseAllTabs, CloseTab, EditEnvironments, NewRequest, NextTab, Preferences,
@@ -371,11 +371,17 @@ impl BrussoApp {
                 self.message = Some(format!("Cannot open {}: {error}", folder.display()));
             }
             Ok(collection) => {
+                let preferred = collection::manifest(&collection.root).default_environment;
                 self.session.update(cx, |session, _| {
                     session.root = Some(collection.root.clone());
                     session.collection_name = collection.name.clone();
-                    session.env_name = None;
-                    session.environment = None;
+                    let chosen = session
+                        .settings
+                        .environments
+                        .get(&collection.root)
+                        .cloned()
+                        .or(preferred);
+                    session.choose_environment(&collection.environments, chosen.as_deref(), false);
                     session.state.clear();
                     session.settings.remember(&collection.root);
                     let _ = session.store.save_settings(&session.settings);
@@ -401,15 +407,9 @@ impl BrussoApp {
         let Some(root) = self.root() else { return };
         match Collection::open(&root) {
             Ok(collection) => {
-                let current = self.session.read(cx).env_name.clone();
-                let environment = collection
-                    .environments
-                    .iter()
-                    .find(|e| Some(&e.name) == current.as_ref())
-                    .cloned();
                 self.session.update(cx, |session, _| {
-                    session.env_name = environment.as_ref().map(|e| e.name.clone());
-                    session.environment = environment.map(|e| e.environment);
+                    let current = session.env_name.clone();
+                    session.choose_environment(&collection.environments, current.as_deref(), false);
                 });
                 self.collection = Some(collection);
                 self.refresh_rows(cx);
@@ -536,12 +536,23 @@ impl BrussoApp {
     }
 
     fn select_environment(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
-        let environment = index
-            .and_then(|i| self.collection.as_ref()?.environments.get(i))
-            .cloned();
-        self.session.update(cx, |session, _| {
-            session.env_name = environment.as_ref().map(|e| e.name.clone());
-            session.environment = environment.map(|e| e.environment);
+        let Some(collection) = &self.collection else {
+            return;
+        };
+        let name = index
+            .and_then(|i| collection.environments.get(i))
+            .map(|e| e.name.clone());
+        self.session.update(cx, |session, cx| {
+            session.choose_environment(&collection.environments, name.as_deref(), true);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn select_global(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| {
+            session.choose_global(name);
+            cx.notify();
         });
         cx.notify();
     }
@@ -618,6 +629,8 @@ impl BrussoApp {
         let panel = cx.new(|cx| RequestPanel::new(session, kind, file, source, doc, window, cx));
         // The tree and the tabs show the method and the edit marker.
         cx.observe(&panel, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&panel, |this, _, _: &VariablesChanged, cx| this.refresh(cx))
+            .detach();
         cx.subscribe_in(&panel, window, |this, panel, _: &Reload, window, cx| {
             let (path, kind) = {
                 let panel = panel.read(cx);

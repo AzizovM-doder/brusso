@@ -2,6 +2,7 @@
 //! inherited settings, scripts, sending, tests and the collection runner.
 //! There is no user interface here.
 
+pub mod codegen;
 pub mod collection;
 pub mod config;
 pub mod curl;
@@ -16,5 +17,5 @@ pub mod save;
 pub mod yml;
 
 pub use brusso_script::{Log, TestResult};
-pub use exec::{Context, Outcome, Sent, State};
+pub use exec::{prompt_names, Context, Outcome, Sent, State, VariableInfo};
 pub use runner::{requests_in, run_all, Progress, RunItem, RunOptions};
