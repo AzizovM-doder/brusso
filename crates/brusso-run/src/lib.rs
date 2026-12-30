@@ -13,9 +13,9 @@ mod exec;
 pub mod format;
 pub mod inherit;
 pub mod port;
+pub mod protocols;
 mod runner;
 pub mod save;
-pub mod ws;
 pub mod yml;
 
 pub use brusso_script::{Log, TestResult};

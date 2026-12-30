@@ -7,6 +7,7 @@
 pub mod auth;
 mod client;
 mod cookies;
+pub mod grpc;
 mod interpolate;
 mod multipart;
 mod prepare;

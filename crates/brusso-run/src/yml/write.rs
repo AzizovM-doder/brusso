@@ -8,7 +8,7 @@ use brusso_bru::{KeyValue, MultipartField, PartValue};
 
 use super::model::{Body, Model};
 use super::{auth_keys, text_of, Kind, OAUTH2_KEYS, OAUTH2_PARAMS};
-use crate::ws::Message;
+use crate::protocols::Message;
 
 /// Where Bruno puts each key, so that new ones land in the usual place.
 const TOP: &[&str] = &[
@@ -32,7 +32,18 @@ const TOP: &[&str] = &[
     "extensions",
 ];
 const INFO: &[&str] = &["name", "type", "seq", "tags"];
-const SECTION: &[&str] = &["method", "url", "headers", "params", "body", "auth"];
+const SECTION: &[&str] = &[
+    "method",
+    "url",
+    "methodType",
+    "protoFilePath",
+    "headers",
+    "metadata",
+    "params",
+    "body",
+    "auth",
+    "message",
+];
 const REQUEST: &[&str] = &["headers", "auth", "variables", "actions", "scripts"];
 const RUNTIME: &[&str] = &["variables", "scripts", "assertions", "actions"];
 const ROW: &[&str] = &["secret", "name", "value", "type", "disabled", "description"];
@@ -235,16 +246,26 @@ fn request(root: &mut Mapping, old: &Model, new: &Model) {
         let section = root.shift_remove(old.protocol.as_str());
         set(root, &new.protocol, section, TOP);
     }
-    let socket = matches!(new.protocol.as_str(), "grpc" | "websocket");
     within(root, &new.protocol, TOP, |section| {
-        if old.method != new.method && !socket {
+        if old.method != new.method && new.protocol != "websocket" {
             set(section, "method", text(&new.method), SECTION);
         }
         if old.url != new.url {
             set(section, "url", Some(new.url.as_str().into()), SECTION);
         }
+        if old.method_type != new.method_type {
+            set(section, "methodType", text(&new.method_type), SECTION);
+        }
+        if old.proto != new.proto {
+            set(section, "protoFilePath", text(&new.proto), SECTION);
+        }
         if old.headers != new.headers {
-            rows(section, "headers", &new.headers, SECTION);
+            let key = if new.protocol == "grpc" {
+                "metadata"
+            } else {
+                "headers"
+            };
+            rows(section, key, &new.headers, SECTION);
         }
         if old.query != new.query || old.path != new.path {
             params(section, new);
@@ -254,7 +275,11 @@ fn request(root: &mut Mapping, old: &Model, new: &Model) {
         }
         auth(section, old, new, SECTION);
         if old.messages != new.messages {
-            messages(section, &new.messages);
+            if new.protocol == "grpc" {
+                grpc_messages(section, &new.messages);
+            } else {
+                messages(section, &new.messages);
+            }
         }
     });
     within(root, "runtime", TOP, |runtime| {
@@ -299,6 +324,19 @@ fn messages(section: &mut Mapping, new: &[Message]) {
             item.entry("selected".into())
                 .or_insert_with(|| (index == 0).into());
             item.insert("message".into(), Value::Mapping(body));
+            Value::Mapping(item)
+        })
+        .collect();
+    set_list(section, "message", items, SECTION);
+}
+
+fn grpc_messages(section: &mut Mapping, new: &[Message]) {
+    let items = new
+        .iter()
+        .map(|message| {
+            let mut item = Mapping::new();
+            item.insert("title".into(), message.name.as_str().into());
+            item.insert("message".into(), message.content.as_str().into());
             Value::Mapping(item)
         })
         .collect();

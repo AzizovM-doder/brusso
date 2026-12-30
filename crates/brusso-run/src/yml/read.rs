@@ -123,7 +123,22 @@ fn request(out: &mut Builder, root: &Mapping) {
     let auth = section.get("auth");
     let mode = auth_mode(auth);
     match protocol {
-        "grpc" => out.dict("grpc", vec![entry("url", field(section, "url"), true)]),
+        "grpc" => {
+            let mut entries = vec![
+                entry("url", field(section, "url"), true),
+                entry("method", field(section, "method"), true),
+                entry("body", "grpc", true),
+                entry("auth", mode.clone(), true),
+            ];
+            for (key, name) in [("protoFilePath", "protoPath"), ("methodType", "methodType")] {
+                if section.contains_key(key) {
+                    entries.push(entry(name, field(section, key), true));
+                }
+            }
+            out.dict("grpc", entries);
+            out.dict("metadata", rows(section.get("metadata")));
+            grpc_messages(out, section.get("message"));
+        }
         "websocket" => {
             out.dict(
                 "ws",
@@ -216,6 +231,26 @@ fn request(out: &mut Builder, root: &Mapping) {
         out.dict("settings", entries);
     }
     docs(out, root);
+}
+
+/// `message` is one text, or a list of `{title, message}`.
+fn grpc_messages(out: &mut Builder, value: Option<&Value>) {
+    let list: Vec<(String, String)> = match value {
+        Some(Value::Sequence(_)) => items(value)
+            .map(|item| (field(item, "title"), field(item, "message")))
+            .collect(),
+        Some(Value::String(text)) => vec![(String::new(), text.clone())],
+        _ => Vec::new(),
+    };
+    for (title, content) in list {
+        out.block(
+            "body:grpc",
+            Content::Dict(vec![
+                entry("name", title, true),
+                entry("content", content, true),
+            ]),
+        );
+    }
 }
 
 /// `message` is one `{type, data}`, or a list of `{title, message}`.

@@ -435,7 +435,7 @@ fn gather(items: &[Item], place: &str, out: &mut Vec<Found>) {
                     .ok()
                     .map(|doc| {
                         doc.url()
-                            .unwrap_or_else(|| brusso_run::ws::url(&doc))
+                            .unwrap_or_else(|| brusso_run::protocols::url(&doc))
                             .to_string()
                     })
                     .unwrap_or_default();

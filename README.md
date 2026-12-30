@@ -123,6 +123,11 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
   нигоҳдошта, log-и паёмҳо. Auth ва header-ҳои collection/папка татбиқ
   мешаванд. Ҳанӯз нест: proxy ва хомӯш кардани санҷиши TLS барои WebSocket,
   фиристодани паёми binary, tab-и Auth.
+- **gRPC** (New request → gRPC): method-ҳо аз файли `.proto` (бе `protoc`)
+  ё аз server reflection (v1); unary ва ҳар се намуди stream; metadata;
+  тугмаи **Template**. `grpc://` бе TLS, `grpcs://` бо TLS. Ҳанӯз нест:
+  proxy, certificate-и client. Server-и санҷишӣ:
+  `cargo run -p brusso-http --example grpc_server`.
 
 **Барнома**
 

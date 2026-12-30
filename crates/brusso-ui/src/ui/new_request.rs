@@ -30,13 +30,15 @@ enum Kind {
     Http,
     Graphql,
     Socket,
+    Grpc,
     Curl,
 }
 
-const KINDS: [(Kind, &str); 4] = [
+const KINDS: [(Kind, &str); 5] = [
     (Kind::Http, "HTTP"),
     (Kind::Graphql, "GraphQL"),
     (Kind::Socket, "WebSocket"),
+    (Kind::Grpc, "gRPC"),
     (Kind::Curl, "From cURL"),
 ];
 
@@ -70,7 +72,7 @@ impl Form {
         let typed = self.name.read(cx).value().trim().to_string();
         let spec = match self.kind {
             Kind::Curl => curl::parse(&self.command.read(cx).value()),
-            Kind::Http | Kind::Graphql | Kind::Socket => Ok(Curl {
+            Kind::Http | Kind::Graphql | Kind::Socket | Kind::Grpc => Ok(Curl {
                 method: if self.kind == Kind::Graphql {
                     "POST".to_string()
                 } else {
@@ -88,10 +90,10 @@ impl Form {
             } else {
                 typed
             };
-            let created = if self.kind == Kind::Socket {
-                edit::new_socket_request(&self.folder, &name, &spec.url)
-            } else {
-                edit::new_request_from(&self.folder, &name, &spec, self.kind == Kind::Graphql)
+            let created = match self.kind {
+                Kind::Socket => edit::new_socket_request(&self.folder, &name, &spec.url),
+                Kind::Grpc => edit::new_grpc_request(&self.folder, &name, &spec.url),
+                _ => edit::new_request_from(&self.folder, &name, &spec, self.kind == Kind::Graphql),
             };
             let file = created.map_err(|error| match error.kind() {
                 std::io::ErrorKind::AlreadyExists => {
@@ -160,7 +162,7 @@ impl Render for Form {
                         .child(label("cURL command"))
                         .child(Textarea::new(&self.command).h(px(160.))),
                 ),
-                Kind::Http | Kind::Graphql | Kind::Socket => form.child(
+                Kind::Http | Kind::Graphql | Kind::Socket | Kind::Grpc => form.child(
                     v_flex().child(label("URL")).child(
                         h_flex()
                             .gap_2()

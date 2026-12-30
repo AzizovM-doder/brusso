@@ -325,7 +325,8 @@ fn read_request(path: PathBuf) -> RequestEntry {
         Ok(doc) => RequestEntry {
             name: doc.name().map(str::to_string).unwrap_or(stem),
             method: doc.method(),
-            protocol: crate::ws::is_websocket(&doc).then(|| "WS".to_string()),
+            protocol: crate::protocols::block(&doc)
+                .map(|block| if block == "ws" { "WS" } else { "gRPC" }.to_string()),
             seq: doc.get("meta", "seq").and_then(|s| s.parse().ok()),
             error: None,
             path,

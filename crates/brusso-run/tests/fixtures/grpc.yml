@@ -1,0 +1,21 @@
+info:
+  name: Say
+  type: grpc
+  seq: 3
+
+grpc:
+  url: grpc://127.0.0.1:50051
+  method: /test.Greeter/SayHello
+  methodType: unary
+  protoFilePath: hello.proto
+  metadata:
+    - name: x-who
+      value: bruno
+  message:
+    - title: first
+      message: |-
+        {
+          "name": "a"
+        }
+    - title: second
+      message: "{}"

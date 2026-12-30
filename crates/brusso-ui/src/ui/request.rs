@@ -331,9 +331,9 @@ impl RequestPanel {
         let collection = session.read(cx).root.clone();
         let text = |block: &str| doc.text_block(block).unwrap_or_default().to_string();
 
-        let websocket = brusso_run::ws::is_websocket(&doc);
-        let url_value = if websocket {
-            brusso_run::ws::url(&doc).to_string()
+        let websocket = brusso_run::protocols::is_websocket(&doc);
+        let url_value = if brusso_run::protocols::block(&doc).is_some() {
+            brusso_run::protocols::url(&doc).to_string()
         } else {
             doc.url().unwrap_or_default().to_string()
         };
@@ -389,7 +389,21 @@ impl RequestPanel {
             cx,
             subs,
         );
-        let headers = table("headers", "headers", false, doc.headers(), window, cx, subs);
+        // gRPC calls its headers metadata.
+        let headers_block = if brusso_run::protocols::is_grpc(&doc) {
+            "metadata"
+        } else {
+            "headers"
+        };
+        let headers = table(
+            "headers",
+            headers_block,
+            false,
+            doc.key_values(headers_block),
+            window,
+            cx,
+            subs,
+        );
         let vars = table(
             "vars",
             "vars:pre-request",
@@ -576,10 +590,11 @@ impl RequestPanel {
             .into();
         // Another environment changes what the names stand for.
         subs.push(cx.observe(&session, |_, _, cx| cx.notify()));
-        let socket = (websocket && kind == FileKind::Request)
-            .then(|| socket::Socket::new(&brusso_run::ws::messages(&doc), window, cx, subs));
+        let grpc = brusso_run::protocols::is_grpc(&doc);
+        let socket = ((websocket || grpc) && kind == FileKind::Request)
+            .then(|| socket::Socket::new(&doc, window, cx, subs));
         let request_tab = match kind {
-            FileKind::Request if websocket => RequestTab::Body,
+            FileKind::Request if websocket || grpc => RequestTab::Body,
             FileKind::Request if mode == "none" => RequestTab::Params,
             FileKind::Request => RequestTab::Body,
             _ => RequestTab::Headers,

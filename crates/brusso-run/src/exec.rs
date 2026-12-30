@@ -591,8 +591,8 @@ impl Context {
         Ok(codegen::generate(&prepared.request, language))
     }
 
-    /// Where a WebSocket request connects, and the headers it sends: with
-    /// variables, inherited headers and authorisation applied.
+    /// Where a WebSocket or gRPC request connects, and the headers or metadata
+    /// it sends: with variables, inherited headers and authorisation applied.
     pub fn socket_target(&self, path: &Path, request: &Document) -> Result<Target, String> {
         let chain = match &self.root {
             Some(root) => Chain::load(root, path),
@@ -602,20 +602,29 @@ impl Context {
         values.extend(self.prompts.clone());
         // The preparation of an HTTP request is what is wanted here too, so
         // the address goes through it as `http`.
-        let address = brusso_http::interpolate(crate::ws::url(request), &values);
+        let block = crate::protocols::block(request).ok_or("this is an HTTP request")?;
+        let address = brusso_http::interpolate(crate::protocols::url(request), &values);
         let written = address.text.trim();
-        let lower = written.to_ascii_lowercase();
-        let as_http = if lower.starts_with("ws://") {
-            format!("http://{}", &written[5..])
-        } else if lower.starts_with("wss://") {
-            format!("https://{}", &written[6..])
-        } else {
-            written.to_string()
-        };
+        let (scheme, rest) = written.split_once("://").unwrap_or(("", written));
+        let secure = matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "wss" | "grpcs" | "https"
+        );
+        let as_http = format!("{}://{rest}", if secure { "https" } else { "http" });
         let mut http = request.clone();
-        let auth = request.get("ws", "auth").unwrap_or("none");
+        let auth = request.get(block, "auth").unwrap_or("none");
         http.nodes
-            .retain(|node| !matches!(&node.item, Item::Block(b) if b.name == "ws"));
+            .retain(|node| !matches!(&node.item, Item::Block(b) if b.name == block));
+        // gRPC calls its headers metadata.
+        if block == "grpc" {
+            for node in &mut http.nodes {
+                if let Item::Block(found) = &mut node.item {
+                    if found.name == "metadata" {
+                        found.name = "headers".to_string();
+                    }
+                }
+            }
+        }
         http.nodes.push(Node {
             blank_lines_before: 1,
             item: Item::Block(Block {
@@ -626,11 +635,18 @@ impl Context {
         let effective = chain.apply(&http);
         let prepared =
             prepare_in(&effective, &values, self.root.as_deref()).map_err(|e| e.to_string())?;
-        let url = match prepared.request.url.split_once("://") {
-            Some(("https", rest)) => format!("wss://{rest}"),
-            Some((_, rest)) => format!("ws://{rest}"),
-            None => format!("ws://{}", prepared.request.url),
+        let (scheme, rest) = prepared
+            .request
+            .url
+            .split_once("://")
+            .unwrap_or(("http", &prepared.request.url));
+        let scheme = match (block, scheme) {
+            ("ws", "https") => "wss",
+            ("ws", _) => "ws",
+            (_, "https") => "grpcs",
+            _ => "grpc",
         };
+        let url = format!("{scheme}://{rest}");
         let mut unresolved = address.unresolved;
         unresolved.extend(prepared.unresolved);
         Ok(Target {

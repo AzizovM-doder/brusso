@@ -334,9 +334,9 @@ fn split_url(url: &str) -> (&str, Option<&str>, &str) {
 /// Sets the URL and brings the query parameter list in line with it, as Bruno
 /// does. Disabled parameters are not part of the URL, so they are kept.
 pub fn set_url(doc: &mut Document, url: &str) {
-    // A WebSocket address has no query or path rows.
-    if crate::ws::is_websocket(doc) {
-        return set_field(doc, "ws", "url", url);
+    // A WebSocket or gRPC address has no query or path rows.
+    if let Some(block) = crate::protocols::block(doc) {
+        return set_field(doc, block, "url", url);
     }
     set_method_field(doc, "url", url);
     let mut rows: Vec<KeyValue> = split_url(url)

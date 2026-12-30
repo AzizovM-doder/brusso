@@ -36,7 +36,18 @@ reqwest = { version = "0.13", default-features = false, features = [
 ] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+tonic = { version = "0.14", default-features = false, features = ["channel", "tls-aws-lc", "tls-native-roots"] }
+prost = "0.14"
+prost-reflect = { version = "0.16", features = ["serde"] }
+prost-types = "0.14"
+protox = "0.9"
+tonic-reflection = { version = "0.14", default-features = false }
+tokio-stream = "0.1"
 
 [dev-dependencies]
 futures-util = { version = "0.3.34", features = ["sink"] }
+prost-reflect = "0.16"
+prost-types = "0.14"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "io-util", "time"] }
+tonic = { version = "0.14", default-features = false, features = ["server", "router", "codegen"] }
+tonic-reflection = { version = "0.14", features = ["server"] }

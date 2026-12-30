@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use brusso_bru::{Content, Document, Item, KeyValue, MultipartField};
 
 use super::{Kind, OAUTH2_PARAMS, PLACEMENTS, SETTINGS};
-use crate::ws::{self, Message};
+use crate::protocols::{self, Message};
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Model {
@@ -40,6 +40,9 @@ pub(super) struct Model {
     pub variables: Vec<KeyValue>,
     pub secrets: Vec<KeyValue>,
     pub messages: Vec<Message>,
+    /// gRPC: `methodType` and the path of the `.proto` file.
+    pub method_type: String,
+    pub proto: String,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -101,14 +104,21 @@ impl Model {
                 .to_string();
                 model.tags = tags(doc);
                 if model.protocol == "websocket" {
-                    model.url = ws::url(doc).to_string();
+                    model.url = protocols::url(doc).to_string();
                     model.body_mode = String::new();
                     model.headers = doc.headers();
                     model.auth_mode = doc.get("ws", "auth").unwrap_or("none").to_string();
-                    model.messages = ws::messages(doc);
+                    model.messages = protocols::messages(doc);
                 } else if model.protocol == "grpc" {
-                    model.url = value("grpc", "url").unwrap_or_default();
+                    let get = |key: &str| value("grpc", key).unwrap_or_default();
+                    model.url = get("url");
+                    model.method = get("method");
+                    model.method_type = get("methodType");
+                    model.proto = get("protoPath");
                     model.body_mode = String::new();
+                    model.headers = doc.key_values("metadata");
+                    model.auth_mode = doc.get("grpc", "auth").unwrap_or("none").to_string();
+                    model.messages = protocols::messages(doc);
                 } else {
                     model.method = doc.method().unwrap_or_else(|| "GET".to_string());
                     model.url = doc.url().unwrap_or_default().to_string();
