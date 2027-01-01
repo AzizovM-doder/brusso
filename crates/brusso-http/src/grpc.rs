@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use hyper_util::rt::TokioIo;
 use prost::Message as _;
 use prost_reflect::{
     DescriptorPool, DynamicMessage, MessageDescriptor, MethodDescriptor, SerializeOptions,
@@ -11,10 +12,11 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::codec::{Codec, DecodeBuf, Decoder, EncodeBuf, Encoder};
 use tonic::metadata::{KeyAndValueRef, MetadataKey, MetadataMap, MetadataValue};
-use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
+use tonic::transport::{Channel, Endpoint};
 use tonic::{Request, Status, Streaming};
 
 use crate::socket::SocketCommand;
+use crate::Client;
 
 /// Reads `file` and what it imports. Imports are looked up beside the file and
 /// in `include`.
@@ -131,8 +133,9 @@ impl Codec for DynamicCodec {
 }
 
 /// `grpc://` and `http://` are plain text, `grpcs://` and `https://` use TLS.
-/// An address with no scheme is plain text.
-async fn connect(url: &str) -> Result<Channel, String> {
+/// An address with no scheme is plain text. The proxy, client certificate and
+/// TLS settings are those of `client`.
+async fn connect(client: &Client, url: &str) -> Result<Channel, String> {
     let (scheme, rest) = url.trim().split_once("://").unwrap_or(("grpc", url.trim()));
     let tls = match scheme.to_ascii_lowercase().as_str() {
         "grpc" | "http" => false,
@@ -140,14 +143,28 @@ async fn connect(url: &str) -> Result<Channel, String> {
         other => return Err(format!("`{other}://` is not a gRPC address")),
     };
     let scheme = if tls { "https" } else { "http" };
-    let mut endpoint =
-        Endpoint::from_shared(format!("{scheme}://{rest}")).map_err(|e| format!("{url}: {e}"))?;
-    if tls {
-        endpoint = endpoint
-            .tls_config(ClientTlsConfig::new().with_native_roots())
-            .map_err(|e| describe(&e))?;
-    }
-    endpoint.connect().await.map_err(|e| describe(&e))
+    let address = format!("{scheme}://{rest}");
+    let parsed = url::Url::parse(&address).map_err(|e| format!("{url}: {e}"))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("{url}: no host"))?
+        .to_string();
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    let route = client.route(&parsed, &["h2"]).map_err(|e| e.to_string())?;
+    // TLS is the route's job, so the transport below is told it is plain; the
+    // requests still name the real scheme.
+    let origin = address.parse().map_err(|e| format!("{url}: {e}"))?;
+    let endpoint = Endpoint::from_shared(format!("http://{rest}"))
+        .map_err(|e| format!("{url}: {e}"))?
+        .origin(origin);
+    let connector = tower::service_fn(move |_| {
+        let (route, host) = (route.clone(), host.clone());
+        async move { route.open(&host, port).await.map(TokioIo::new) }
+    });
+    endpoint
+        .connect_with_connector(connector)
+        .await
+        .map_err(|e| describe(&e))
 }
 
 fn describe(error: &dyn std::error::Error) -> String {
@@ -236,6 +253,7 @@ async fn next(
 /// follow, which a method taking one message does by itself after it. The call
 /// is abandoned when `commands` has no sender left.
 pub async fn call(
+    client: &Client,
     url: &str,
     method: MethodDescriptor,
     metadata: &[(String, String)],
@@ -250,7 +268,7 @@ pub async fn call(
         Ok(path) => path,
         Err(error) => return report(GrpcEvent::Failed(format!("{error}"))),
     };
-    let channel = match connect(url).await {
+    let channel = match connect(client, url).await {
         Ok(channel) => channel,
         Err(error) => return report(GrpcEvent::Failed(error)),
     };
@@ -324,13 +342,17 @@ pub async fn call(
 }
 
 /// Asks the server's reflection service (v1) what it offers.
-pub async fn reflect(url: &str, metadata: &[(String, String)]) -> Result<DescriptorPool, String> {
+pub async fn reflect(
+    client: &Client,
+    url: &str,
+    metadata: &[(String, String)],
+) -> Result<DescriptorPool, String> {
     use tonic_reflection::pb::v1::server_reflection_client::ServerReflectionClient;
     use tonic_reflection::pb::v1::server_reflection_request::MessageRequest;
     use tonic_reflection::pb::v1::server_reflection_response::MessageResponse;
     use tonic_reflection::pb::v1::ServerReflectionRequest;
 
-    let channel = connect(url).await?;
+    let channel = connect(client, url).await?;
     let mut client = ServerReflectionClient::new(channel);
     let (sender, receiver) = unbounded_channel();
     let ask = |message: MessageRequest| {

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use brusso_http::{socket, SocketCommand, SocketEvent};
+use brusso_http::{socket, Client, SocketCommand, SocketEvent};
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -55,7 +55,7 @@ async fn sends_receives_and_closes() {
     let (events, mut seen) = mpsc::unbounded_channel();
     let task = tokio::spawn(async move {
         let headers = [("x-a".to_string(), "1".to_string())];
-        socket(&url, &headers, receiver, |e| {
+        socket(&Client::new().unwrap(), &url, &headers, receiver, |e| {
             let _ = events.send(e);
         })
         .await;
@@ -91,7 +91,9 @@ async fn says_why_it_cannot_connect() {
     let mut seen = Vec::new();
     tokio::time::timeout(
         Duration::from_secs(10),
-        socket(&url, &[], receiver, |e| seen.push(e)),
+        socket(&Client::new().unwrap(), &url, &[], receiver, |e| {
+            seen.push(e)
+        }),
     )
     .await
     .unwrap();

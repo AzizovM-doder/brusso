@@ -13,6 +13,7 @@ mod multipart;
 mod network;
 mod prepare;
 mod socket;
+mod tunnel;
 mod util;
 
 pub use auth::Auth;

@@ -136,13 +136,13 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 - **SSE** (`text/event-stream`): ҷавоб ҳангоми омадан нишон дода мешавад,
   **Stop** онро қатъ мекунад ва чизи гирифташуда мемонад.
 - **WebSocket** (New request → WebSocket): Connect, паёмҳои дар файл
-  нигоҳдошта, log-и паёмҳо. Auth ва header-ҳои collection/папка татбиқ
-  мешаванд. Ҳанӯз нест: proxy ва хомӯш кардани санҷиши TLS барои WebSocket,
-  фиристодани паёми binary, tab-и Auth.
+  нигоҳдошта, log-и паёмҳо, tab-и **Auth**. Proxy ва client certificate-и
+  collection ва танзимоти TLS мисли HTTP кор мекунанд. Паёми binary танҳо
+  гирифта мешавад (Bruno низ онро намефиристад).
 - **gRPC** (New request → gRPC): method-ҳо аз файли `.proto` (бе `protoc`)
   ё аз server reflection (v1); unary ва ҳар се намуди stream; metadata;
-  тугмаи **Template**. `grpc://` бе TLS, `grpcs://` бо TLS. Ҳанӯз нест:
-  proxy, certificate-и client. Server-и санҷишӣ:
+  тугмаи **Template**. `grpc://` бе TLS, `grpcs://` бо TLS. Tab-и **Auth**, proxy ва
+  client certificate кор мекунанд. Server-и санҷишӣ:
   `cargo run -p brusso-http --example grpc_server`.
 - **GraphQL schema** (Body → graphql → **Schema**): schema аз server бо
   introspection хонда мешавад; field, argument ва union-ҳоро интихоб мекунед,
@@ -195,7 +195,7 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 - Certificate барои domain (`*` мумкин): PEM (`.pem` + `.key`) ё PFX/P12, бо
   passphrase. Танҳо ба HTTPS ва ба ҳамон host нишон дода мешавад (Bruno охири
   номро намесанҷад).
-- Танҳо барои request-ҳои HTTP (WebSocket ва gRPC не). Password ва passphrase
+- Барои HTTP, WebSocket ва gRPC. Password ва passphrase
   дар файл кушода меистанд: `{{variable}}` истифода баред.
 - Бо server-ҳои маҳаллӣ санҷида шуд, на бо proxy-и ҳақиқии ширкат.
 
@@ -408,8 +408,7 @@ brusso run users -r --bail --reporter-html report.html
 - Vault Cloud, Google Cloud ва 1Password secret-ҳо; autocomplete-и AI; mock аз
   OpenAPI ва rule-ҳои он; App дар дохили барнома.
 - Import аз Insomnia ва WSDL; clone ва бекор кардани тағйирот дар Git.
-- Автопурракунӣ дар editor-и GraphQL; proxy ва certificate барои WebSocket ва
-  gRPC.
+- Автопурракунӣ дар editor-и GraphQL.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
 

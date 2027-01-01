@@ -9,6 +9,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use crate::auth::{self, Auth, Browser, Ntlm, OAuth2Error, Outgoing, TokenStore};
 use crate::multipart::{self, Part};
 use crate::network::{Network, ProxyChoice};
+use crate::tunnel::{self, Proxy, Route};
 use crate::util::{base64, unbase64};
 
 /// A fully resolved request.
@@ -115,6 +116,8 @@ pub enum HttpError {
     OAuth2(#[from] OAuth2Error),
     #[error("client certificate: {0}")]
     Certificate(String),
+    #[error("proxy: {0}")]
+    Proxy(String),
     #[error("more than {0} redirects")]
     Redirects(u32),
     #[error("request failed: {}", describe(.0))]
@@ -397,6 +400,94 @@ impl Client {
             }
         }
         Ok(builder)
+    }
+
+    /// How to open a stream to `url` (`http://` or `https://`) with the
+    /// settings that HTTP requests to it have.
+    pub(crate) fn route(&self, url: &url::Url, alpn: &[&str]) -> Result<Route, HttpError> {
+        let secure = url.scheme() == "https";
+        let options = &self.options;
+        let tls = secure
+            .then(|| {
+                tunnel::tls_config(
+                    options.verify_tls,
+                    options.authorities.as_deref(),
+                    self.identity_for(url)?,
+                    alpn,
+                )
+                .map_err(HttpError::Certificate)
+            })
+            .transpose();
+        let proxy_tls = tunnel::tls_config(
+            options.verify_tls,
+            options.authorities.as_deref(),
+            None,
+            &[],
+        )
+        .map_err(HttpError::Certificate)?;
+        Ok(Route {
+            proxy: self.proxy_for(url)?,
+            tls: tls?,
+            proxy_tls,
+            timeout: options.timeout,
+        })
+    }
+
+    /// The proxy a stream to `url` goes through: the collection's, else the
+    /// application's, else the one the environment names.
+    fn proxy_for(&self, url: &url::Url) -> Result<Option<Proxy>, HttpError> {
+        if self.options.no_proxy {
+            return Ok(None);
+        }
+        let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+        let parse = |address: &str| Proxy::parse(address).map_err(HttpError::Proxy);
+        match &self.network.proxy {
+            ProxyChoice::Off => Ok(None),
+            ProxyChoice::Custom {
+                url: address,
+                username,
+                password,
+                bypass,
+            } => {
+                if tunnel::bypassed(bypass, host) {
+                    return Ok(None);
+                }
+                let mut proxy = parse(address)?;
+                if !username.is_empty() {
+                    proxy.login = Some((username.clone(), password.clone()));
+                }
+                Ok(Some(proxy))
+            }
+            ProxyChoice::Inherit => {
+                if let Some(address) = &self.options.proxy {
+                    return Ok(Some(parse(address)?));
+                }
+                let variable = |names: [&str; 2]| {
+                    names
+                        .iter()
+                        .find_map(|name| std::env::var(name).ok())
+                        .filter(|value| !value.trim().is_empty())
+                };
+                let local = host == "localhost"
+                    || host
+                        .parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback());
+                let skip = variable(["no_proxy", "NO_PROXY"])
+                    .is_some_and(|list| tunnel::bypassed(&list, host));
+                if local || skip {
+                    return Ok(None);
+                }
+                let names = if url.scheme() == "https" {
+                    ["https_proxy", "HTTPS_PROXY"]
+                } else {
+                    ["http_proxy", "HTTP_PROXY"]
+                };
+                variable(names)
+                    .or_else(|| variable(["all_proxy", "ALL_PROXY"]))
+                    .map(|address| parse(&address))
+                    .transpose()
+            }
+        }
     }
 
     fn client_for(&self, url: &url::Url) -> Result<reqwest::Client, HttpError> {

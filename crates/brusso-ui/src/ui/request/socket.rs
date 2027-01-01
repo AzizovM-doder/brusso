@@ -6,7 +6,7 @@ use std::{path::PathBuf, time::Instant};
 use brusso_bru::Document;
 use brusso_http::{
     grpc::{self, GrpcEvent},
-    SocketCommand, SocketEvent,
+    Client, SocketCommand, SocketEvent,
 };
 use brusso_run::{
     draft,
@@ -42,14 +42,16 @@ use crate::{
 const MAX_LINES: usize = 500;
 const MAX_SHOWN: usize = 4000;
 const KINDS: [&str; 3] = ["text", "json", "xml"];
-const SOCKET_TABS: [(RequestTab, &str); 3] = [
+const SOCKET_TABS: [(RequestTab, &str); 4] = [
     (RequestTab::Body, "Message"),
     (RequestTab::Headers, "Headers"),
+    (RequestTab::Auth, "Auth"),
     (RequestTab::Docs, "Docs"),
 ];
-const GRPC_TABS: [(RequestTab, &str); 4] = [
+const GRPC_TABS: [(RequestTab, &str); 5] = [
     (RequestTab::Body, "Message"),
     (RequestTab::Headers, "Metadata"),
+    (RequestTab::Auth, "Auth"),
     (RequestTab::Params, "Proto"),
     (RequestTab::Docs, "Docs"),
 ];
@@ -295,13 +297,13 @@ impl RequestPanel {
             if let Some(cookie) = context.client.cookies_for(&http).filter(|_| !has_cookie) {
                 target.headers.push(("cookie".to_string(), cookie));
             }
-            Ok(target)
+            Ok((context.connection(&self.path, &self.doc), target))
         });
         let Some(socket) = &mut self.socket else {
             return;
         };
         socket.since = Instant::now();
-        let target = match target {
+        let (client, target) = match target {
             Ok(target) => target,
             Err(error) => {
                 socket.note("✕", error, true);
@@ -317,9 +319,15 @@ impl RequestPanel {
         let (commands, receiver) = unbounded_channel();
         let (events, mut seen) = unbounded_channel();
         let started = runner::spawn(async move {
-            brusso_http::socket(&target.url, &target.headers, receiver, move |event| {
-                let _ = events.send(event);
-            })
+            brusso_http::socket(
+                &client,
+                &target.url,
+                &target.headers,
+                receiver,
+                move |event| {
+                    let _ = events.send(event);
+                },
+            )
             .await
         });
         let in_flight = match started {
@@ -383,22 +391,25 @@ impl RequestPanel {
     }
 
     /// Where the request goes, with its variables filled in.
-    fn target(&self, cx: &Context<Self>) -> Result<Target, String> {
-        self.session
-            .read(cx)
-            .context()?
-            .socket_target(&self.path, &self.doc)
+    /// Where to connect, and with which client.
+    fn target(&self, cx: &Context<Self>) -> Result<(Client, Target), String> {
+        let context = self.session.read(cx).context()?;
+        let target = context.socket_target(&self.path, &self.doc)?;
+        Ok((context.connection(&self.path, &self.doc), target))
     }
 
     /// The `.proto` file, or else the server, that says what can be called.
-    fn method_source(&self, cx: &Context<Self>) -> Result<(Option<PathBuf>, Target), String> {
-        let target = self.target(cx)?;
+    fn method_source(
+        &self,
+        cx: &Context<Self>,
+    ) -> Result<(Option<PathBuf>, Client, Target), String> {
+        let (client, target) = self.target(cx)?;
         let proto = self.doc.get("grpc", "protoPath").unwrap_or_default().trim();
         if proto.is_empty() {
-            return Ok((None, target));
+            return Ok((None, client, target));
         }
         let root = self.session.read(cx).root.clone().unwrap_or_default();
-        Ok((Some(root.join(proto)), target))
+        Ok((Some(root.join(proto)), client, target))
     }
 
     /// Reads what can be called, then makes the call if `then_invoke`.
@@ -408,7 +419,7 @@ impl RequestPanel {
         let Some(socket) = &mut self.socket else {
             return;
         };
-        let (proto, target) = match source {
+        let (proto, client, target) = match source {
             Ok(source) => source,
             Err(error) => {
                 socket.note("✕", error, true);
@@ -420,7 +431,7 @@ impl RequestPanel {
         let reading = runner::spawn(async move {
             match proto {
                 Some(proto) => grpc::load_proto(&proto, root.as_slice()),
-                None => grpc::reflect(&target.url, &target.headers).await,
+                None => grpc::reflect(&client, &target.url, &target.headers).await,
             }
         });
         let reading = match reading {
@@ -517,7 +528,7 @@ impl RequestPanel {
         let current = self
             .method_source(cx)
             .ok()
-            .map(|(proto, target)| source_name(proto.as_deref(), &target));
+            .map(|(proto, _, target)| source_name(proto.as_deref(), &target));
         if state.methods.is_empty() || current != state.source {
             return self.load_methods(true, window, cx);
         }
@@ -528,7 +539,7 @@ impl RequestPanel {
             return;
         };
         socket.since = Instant::now();
-        let target = match target {
+        let (client, target) = match target {
             Ok(target) => target,
             Err(error) => {
                 socket.note("✕", error, true);
@@ -561,7 +572,15 @@ impl RequestPanel {
             let report = move |event| {
                 let _ = events.send(event);
             };
-            grpc::call(&target.url, method, &target.headers, receiver, report).await
+            grpc::call(
+                &client,
+                &target.url,
+                method,
+                &target.headers,
+                receiver,
+                report,
+            )
+            .await
         });
         let in_flight = match started {
             Ok(in_flight) => in_flight,
@@ -903,6 +922,13 @@ impl RequestPanel {
                 }
             },
         );
+        // The choice of authentication sits at the end of the tab line.
+        let mode = (self.request_tab == RequestTab::Auth).then(|| self.auth_mode_menu(cx).1);
+        let line = h_flex()
+            .gap(r(8.))
+            .items_center()
+            .child(div().flex_1().min_w_0().child(line))
+            .children(mode);
         v_flex().size_full().px(r(16.)).child(line).child(
             div()
                 .flex_1()

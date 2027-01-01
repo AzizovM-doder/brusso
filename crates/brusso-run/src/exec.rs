@@ -709,6 +709,16 @@ impl Context {
         })
     }
 
+    /// The client for the request in `path`: with the collection's proxy and
+    /// client certificates, for a WebSocket or gRPC connection.
+    pub fn connection(&self, path: &Path, request: &Document) -> Client {
+        let chain = match &self.root {
+            Some(root) => Chain::load(root, path),
+            None => Chain::default(),
+        };
+        self.connected(&chain, request).client
+    }
+
     /// `text` with the variables of the request in `path` filled in.
     pub fn filled(&self, path: &Path, request: &Document, text: &str) -> String {
         let chain = match &self.root {

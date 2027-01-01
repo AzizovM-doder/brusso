@@ -6,6 +6,9 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::tunnel::Io;
+use crate::Client;
+
 /// What the caller asks of an open connection.
 #[derive(Debug)]
 pub enum SocketCommand {
@@ -32,6 +35,25 @@ pub enum SocketEvent {
     Failed(String),
 }
 
+async fn open(client: &Client, url: &str) -> Result<Box<dyn Io>, String> {
+    // The settings are matched as for the HTTP address of the same server.
+    let (scheme, rest) = url
+        .split_once("://")
+        .ok_or_else(|| format!("{url}: not an address"))?;
+    let scheme = match scheme.to_ascii_lowercase().as_str() {
+        "ws" | "http" => "http",
+        "wss" | "https" => "https",
+        other => return Err(format!("`{other}://` is not a WebSocket address")),
+    };
+    let http = url::Url::parse(&format!("{scheme}://{rest}")).map_err(|e| format!("{url}: {e}"))?;
+    let host = http.host_str().ok_or_else(|| format!("{url}: no host"))?;
+    let port = http.port_or_known_default().unwrap_or(80);
+    let route = client
+        .route(&http, &["http/1.1"])
+        .map_err(|e| e.to_string())?;
+    route.open(host, port).await.map_err(|e| e.to_string())
+}
+
 fn binary(data: &[u8]) -> SocketEvent {
     SocketEvent::ReceivedBinary {
         length: data.len(),
@@ -45,8 +67,10 @@ fn binary(data: &[u8]) -> SocketEvent {
 }
 
 /// Connects to `url` and serves the connection until either side closes it, or
-/// `commands` has no sender left. The system's proxy settings are not used.
+/// `commands` has no sender left. The proxy, client certificate and TLS
+/// settings are those of `client`.
 pub async fn socket(
+    client: &Client,
     url: &str,
     headers: &[(String, String)],
     mut commands: UnboundedReceiver<SocketCommand>,
@@ -67,7 +91,11 @@ pub async fn socket(
     }
     // Commands that arrive while connecting wait in the channel; only the end
     // of the channel interrupts, by dropping this future.
-    let (stream, response) = match tokio_tungstenite::connect_async(request).await {
+    let stream = match open(client, url).await {
+        Ok(stream) => stream,
+        Err(error) => return report(SocketEvent::Failed(error)),
+    };
+    let (stream, response) = match tokio_tungstenite::client_async(request, stream).await {
         Ok(connected) => connected,
         Err(error) => return report(SocketEvent::Failed(error.to_string())),
     };

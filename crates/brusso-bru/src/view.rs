@@ -112,7 +112,11 @@ impl Document {
 
     /// The selected auth mode (`bearer`, `inherit`, `none`, ...).
     pub fn auth_mode(&self) -> &str {
-        self.method_field("auth").unwrap_or("none")
+        // A WebSocket or gRPC request keeps it beside its address.
+        self.method_field("auth")
+            .or_else(|| self.get("ws", "auth"))
+            .or_else(|| self.get("grpc", "auth"))
+            .unwrap_or("none")
     }
 
     /// The `body:json`, `body:text` or `body:xml` text for `mode`.

@@ -31,7 +31,14 @@ async fn run(
     let mut events = Vec::new();
     tokio::time::timeout(
         Duration::from_secs(10),
-        grpc::call(url, method, &metadata, receiver, |e| events.push(e)),
+        grpc::call(
+            &brusso_http::Client::new().unwrap(),
+            url,
+            method,
+            &metadata,
+            receiver,
+            |e| events.push(e),
+        ),
     )
     .await
     .expect("the call did not end");
@@ -99,7 +106,9 @@ async fn all_four_kinds_of_method() {
 #[tokio::test(flavor = "multi_thread")]
 async fn reflection_gives_the_same_methods() {
     let url = format!("127.0.0.1:{}", greeter::serve("127.0.0.1:0").await);
-    let pool = grpc::reflect(&url, &[]).await.unwrap();
+    let pool = grpc::reflect(&brusso_http::Client::new().unwrap(), &url, &[])
+        .await
+        .unwrap();
     let paths: Vec<String> = grpc::methods(&pool).iter().map(grpc::method_path).collect();
     assert_eq!(paths.len(), 5);
     assert_eq!(paths[0], "/test.Greeter/SayHello");

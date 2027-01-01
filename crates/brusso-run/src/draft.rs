@@ -289,7 +289,10 @@ pub fn set_body_mode(doc: &mut Document, mode: &str) {
 }
 
 pub fn set_auth_mode(doc: &mut Document, mode: &str) {
-    set_method_field(doc, "auth", mode);
+    match crate::protocols::block(doc) {
+        Some(block) => set_field(doc, block, "auth", mode),
+        None => set_method_field(doc, "auth", mode),
+    }
 }
 
 /// Writes the text of `body:<mode>`.
