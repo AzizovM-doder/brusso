@@ -1,5 +1,6 @@
 //! The schema window of a GraphQL request: pick fields, get the query.
 
+use crate::ui::bruno::BrunoDialog as _;
 use std::{collections::BTreeSet, rc::Rc};
 
 use brusso_run::graphql::{build, Operation, Picked, Schema};
@@ -218,14 +219,14 @@ pub fn open(schema: Rc<Schema>, use_query: Use, window: &mut Window, cx: &mut Ap
     window.open_dialog(cx, move |dialog, _, _| {
         let (explorer, use_query) = (view.clone(), use_query.clone());
         dialog
-            .title("GraphQL schema")
+            .bruno("GraphQL schema")
             .w(px(900.))
             .child(view.clone())
             .footer(
                 DialogFooter::new()
                     .child(
                         Button::new("close")
-                            .outline()
+                            .ghost()
                             .label("Close")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

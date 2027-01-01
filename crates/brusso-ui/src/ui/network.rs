@@ -1,6 +1,7 @@
 //! The proxy and client certificates of a collection, kept in `bruno.json` or
 //! `opencollection.yml`.
 
+use crate::ui::bruno::BrunoDialog as _;
 use std::path::PathBuf;
 
 use brusso_run::network::{self, CertConfig, NetworkConfig, ProxyMode};
@@ -315,14 +316,14 @@ pub fn open(root: PathBuf, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, _| {
         let form = view.clone();
         dialog
-            .title("Proxy and certificates")
+            .bruno("Proxy and certificates")
             .w(px(800.))
             .child(view.clone())
             .footer(
                 DialogFooter::new()
                     .child(
                         Button::new("close")
-                            .outline()
+                            .ghost()
                             .label("Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

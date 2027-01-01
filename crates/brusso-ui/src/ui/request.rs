@@ -28,7 +28,7 @@ use gpui_component::{
     checkbox::Checkbox,
     h_flex, h_resizable,
     input::{Editor, EditorState, Input, InputEvent, InputState, TextDecorationCollection},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::DropdownMenu as _,
     resizable_panel,
     text::TextView,
     v_flex, v_resizable, ActiveTheme as _, Disableable as _, Sizable as _,
@@ -1527,22 +1527,20 @@ impl RequestPanel {
             .dropdown_menu(move |mut menu, _, _| {
                 for method in draft::METHODS {
                     let this = this.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(method)
-                            .checked(selected == method)
-                            .on_click(move |_, _, cx| {
-                                this.update(cx, |this, cx| {
-                                    draft::set_method(&mut this.doc, method);
-                                    cx.notify();
-                                })
-                            }),
-                    );
+                    menu = menu.item(bruno::choice(method, selected == method).on_click(
+                        move |_, _, cx| {
+                            this.update(cx, |this, cx| {
+                                draft::set_method(&mut this.doc, method);
+                                cx.notify();
+                            })
+                        },
+                    ));
                 }
                 menu
             });
         let send = if sending {
             Button::new("cancel")
-                .outline()
+                .ghost()
                 .label("Cancel")
                 .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
         } else {
@@ -1623,23 +1621,23 @@ impl RequestPanel {
         } else {
             format!("{label}: {current}")
         };
-        h_flex().pb_2().child(
+        h_flex().child(
             Button::new(id)
-                .outline()
-                .small()
+                .ghost()
+                .xsmall()
+                .h(r(28.))
+                .px(r(8.))
                 .dropdown_caret(true)
-                .label(text)
+                .child(div().text_size(r(theme::SMALL)).child(text))
                 .dropdown_menu(move |mut menu, _, _| {
                     for &value in values {
                         let this = this.clone();
                         let apply = apply.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(value)
-                                .checked(current == value)
-                                .on_click(move |_, window, cx| {
-                                    this.update(cx, |this, cx| apply(this, value, window, cx))
-                                }),
-                        );
+                        menu = menu.item(bruno::choice(value, current == value).on_click(
+                            move |_, window, cx| {
+                                this.update(cx, |this, cx| apply(this, value, window, cx))
+                            },
+                        ));
                     }
                     menu
                 }),
@@ -2070,8 +2068,8 @@ impl RequestPanel {
                             .child(
                                 Button::new("schema")
                                     .ghost()
-                                    .small()
-                                    .label("Schema")
+                                    .xsmall()
+                                    .child(div().text_size(r(theme::SMALL)).child("Schema"))
                                     .tooltip("Pick fields from the server's schema")
                                     .loading(self.schema_loading.is_some())
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -2082,8 +2080,10 @@ impl RequestPanel {
                                 controls.child(
                                     Button::new("schema-again")
                                         .ghost()
-                                        .small()
-                                        .label("Reload schema")
+                                        .xsmall()
+                                        .child(
+                                            div().text_size(r(theme::SMALL)).child("Reload schema"),
+                                        )
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.show_schema(true, window, cx)
                                         })),
@@ -2094,8 +2094,8 @@ impl RequestPanel {
                         controls.child(
                             Button::new("prettify")
                                 .ghost()
-                                .small()
-                                .label("Prettify")
+                                .xsmall()
+                                .child(div().text_size(r(theme::SMALL)).child("Prettify"))
                                 .tooltip("Alt+Shift+F")
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.prettify(window, cx)),
@@ -2282,15 +2282,15 @@ impl RequestPanel {
                             for choice in views {
                                 let this = for_view.clone();
                                 menu = menu.item(
-                                    PopupMenuItem::new(choice.label())
-                                        .checked(view == choice)
-                                        .on_click(move |_, window, cx| {
+                                    bruno::choice(choice.label(), view == choice).on_click(
+                                        move |_, window, cx| {
                                             this.update(cx, |this, cx| {
                                                 this.response_view = choice;
                                                 this.response_tab = ResponseTab::Response;
                                                 this.show_body(window, cx);
                                             })
-                                        }),
+                                        },
+                                    ),
                                 );
                             }
                             menu
@@ -2315,35 +2315,31 @@ impl RequestPanel {
                             let variable = for_more.clone();
                             let example = for_more.clone();
                             let examples = for_more.clone();
-                            menu.item(PopupMenuItem::new("Save selection as variable…").on_click(
+                            menu.item(bruno::item("Save selection as variable…").on_click(
                                 move |_, window, cx| {
                                     variable.update(cx, |this, cx| {
                                         this.selection_to_variable(window, cx)
                                     })
                                 },
                             ))
-                            .item(PopupMenuItem::new("Save response as example…").on_click(
+                            .item(bruno::item("Save response as example…").on_click(
                                 move |_, window, cx| {
                                     example.update(cx, |this, cx| this.save_example(window, cx))
                                 },
                             ))
-                            .item(
-                                PopupMenuItem::new("Examples…").on_click(move |_, window, cx| {
-                                    examples.update(cx, |this, cx| this.show_examples(window, cx))
-                                }),
-                            )
-                            .item(
-                                PopupMenuItem::new("Copy response").on_click(move |_, _, cx| {
-                                    copy.update(cx, |this, cx| this.copy_response(cx))
-                                }),
-                            )
-                            .item(PopupMenuItem::new("Save response to file…").on_click(
+                            .item(bruno::item("Examples…").on_click(move |_, window, cx| {
+                                examples.update(cx, |this, cx| this.show_examples(window, cx))
+                            }))
+                            .item(bruno::item("Copy response").on_click(move |_, _, cx| {
+                                copy.update(cx, |this, cx| this.copy_response(cx))
+                            }))
+                            .item(bruno::item("Save response to file…").on_click(
                                 move |_, window, cx| {
                                     save.update(cx, |this, cx| this.save_response(window, cx))
                                 },
                             ))
                             .item(
-                                PopupMenuItem::new("Clear response").on_click(move |_, _, cx| {
+                                bruno::item("Clear response").on_click(move |_, _, cx| {
                                     clear.update(cx, |this, cx| {
                                         this.exchange = Exchange::Idle;
                                         this.preview_image = None;

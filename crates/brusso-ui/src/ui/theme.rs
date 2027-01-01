@@ -54,6 +54,8 @@ pub struct Colors {
     /// Behind the menu line under the mouse.
     pub menu_hover: u32,
     pub menu: u32,
+    /// The title bar of a dialog.
+    pub dialog_head: u32,
     pub indent: u32,
     /// Between the panes, around the URL and the menus.
     pub border: u32,
@@ -84,6 +86,7 @@ const LIGHT: Colors = Colors {
     row_hover: 0xeaeaea,
     menu_hover: 0xf6f6f6,
     menu: 0xffffff,
+    dialog_head: 0xf1f1f1,
     indent: 0xe5e5e5,
     border: 0xe5e5e5,
     table_border: 0xefefef,
@@ -109,6 +112,7 @@ const DARK: Colors = Colors {
     row_hover: 0x222224,
     menu_hover: 0x26292b,
     menu: 0x222224,
+    dialog_head: 0x1a1a1a,
     indent: 0x26292b,
     border: 0x333333,
     table_border: 0x2a2a2a,
@@ -243,6 +247,7 @@ pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
         t.title_bar_border = c(p.sidebar);
         t.list_hover = c(p.row_hover);
         t.list_active = c(p.accent_text).opacity(0.1);
+        t.overlay = gpui::black().opacity(0.5);
     });
 }
 

@@ -1,6 +1,8 @@
 //! The "New request" window: an HTTP or GraphQL request from scratch, or one
 //! read from a `curl` command.
 
+use crate::ui::bruno;
+use crate::ui::bruno::BrunoDialog as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -18,7 +20,7 @@ use gpui_component::{
     dialog::DialogFooter,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::DropdownMenu as _,
     radio::Radio,
     v_flex, ActiveTheme as _, WindowExt as _,
 };
@@ -181,8 +183,7 @@ impl Render for Form {
                                             for choice in draft::METHODS {
                                                 let this = this.clone();
                                                 menu = menu.item(
-                                                    PopupMenuItem::new(choice)
-                                                        .checked(method == choice)
+                                                    bruno::choice(choice, method == choice)
                                                         .on_click(move |_, _, cx| {
                                                             this.update(cx, |this, cx| {
                                                                 this.method = choice;
@@ -249,14 +250,14 @@ pub fn open(
     window.open_dialog(cx, move |dialog, _, _| {
         let form = body.clone();
         dialog
-            .title("New request")
+            .bruno("New request")
             .w(px(560.))
             .child(body.clone())
             .footer(
                 DialogFooter::new()
                     .child(
                         Button::new("cancel")
-                            .outline()
+                            .ghost()
                             .label("Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

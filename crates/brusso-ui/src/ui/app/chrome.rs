@@ -4,7 +4,7 @@ use gpui::{div, Context, IntoElement, ParentElement as _, Render, Styled as _, W
 use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex, h_resizable,
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::DropdownMenu as _,
     resizable_panel, v_flex, ActiveTheme as _, Sizable as _, TitleBar,
 };
 use gpui_kit_assets::IconName;
@@ -46,23 +46,23 @@ impl BrussoApp {
                         let this = view.clone();
                         let folder = path.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(format!("{name}  —  {}", path.display()))
-                                .checked(current.as_ref() == Some(path))
-                                .on_click(move |_, _, cx| {
-                                    this.update(cx, |this, cx| {
-                                        this.open_collection(folder.clone(), cx)
-                                    })
-                                }),
+                            bruno::choice(
+                                format!("{name}  —  {}", path.display()),
+                                current.as_ref() == Some(path),
+                            )
+                            .on_click(move |_, _, cx| {
+                                this.update(cx, |this, cx| this.open_collection(folder.clone(), cx))
+                            }),
                         );
                     }
                     let (open, new) = (view.clone(), view.clone());
-                    menu.item(PopupMenuItem::new("Open collection…").on_click(
-                        move |_, window, cx| {
+                    menu.item(
+                        bruno::item("Open collection…").on_click(move |_, window, cx| {
                             open.update(cx, |this, cx| this.pick_folder(window, cx))
-                        },
-                    ))
+                        }),
+                    )
                     .item(
-                        PopupMenuItem::new("New collection…").on_click(move |_, window, cx| {
+                        bruno::item("New collection…").on_click(move |_, window, cx| {
                             new.update(cx, |this, cx| this.new_collection(window, cx))
                         }),
                     )

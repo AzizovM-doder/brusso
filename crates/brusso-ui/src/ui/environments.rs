@@ -1,6 +1,7 @@
 //! The environment editor. Secret values are kept in Brusso's own settings
 //! folder, never in the collection.
 
+use crate::ui::bruno;
 use brusso_bru::KeyValue;
 use brusso_run::{
     collection::Collection,
@@ -8,22 +9,24 @@ use brusso_run::{
     edit,
 };
 use gpui::{
-    div, prelude::FluentBuilder as _, px, AppContext as _, Context, Entity, EventEmitter,
+    div, prelude::FluentBuilder as _, AppContext as _, Context, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    v_flex, ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
+    input::{Input, InputEvent, InputState},
+    menu::DropdownMenu as _,
+    v_flex, ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
 };
+use gpui_kit_assets::IconName;
 
 use super::{
-    dialogs,
+    dialogs, icons,
     rows::{RowsChanged, RowsEditor},
     session::Session,
-    theme,
+    theme::{self, r},
 };
 
 /// Environments were written or removed.
@@ -43,6 +46,10 @@ pub struct EnvEditor {
     secrets: Entity<RowsEditor>,
     edited: bool,
     error: Option<String>,
+    /// Filters the list of environments.
+    search: Entity<InputState>,
+    /// The Secrets tab is open, not Variables.
+    secret_tab: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -52,7 +59,8 @@ impl EnvEditor {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let variables = cx.new(|cx| RowsEditor::new("env-vars", false, &[], window, cx));
         let secrets = cx.new(|cx| RowsEditor::new("env-secrets", false, &[], window, cx));
-        let subscriptions = [&variables, &secrets]
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search environments..."));
+        let mut subscriptions: Vec<Subscription> = [&variables, &secrets]
             .map(|editor| {
                 cx.subscribe(editor, |this, _, _: &RowsChanged, cx| {
                     this.edited = true;
@@ -60,6 +68,11 @@ impl EnvEditor {
                 })
             })
             .into();
+        subscriptions.push(cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
         let current = session.read(cx).env_name.clone();
         let mut this = EnvEditor {
             session,
@@ -72,6 +85,8 @@ impl EnvEditor {
             secrets,
             edited: false,
             error: None,
+            search,
+            secret_tab: false,
             _subscriptions: subscriptions,
         };
         this.load(current, window, cx);
@@ -361,6 +376,99 @@ impl EnvEditor {
         }
     }
 
+    /// Gives the selected environment another name, or copies it.
+    fn rename(&mut self, new: String, copy: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.selected.clone() else {
+            return;
+        };
+        // The new file takes what is on screen, not what was last written.
+        if self.edited && !self.save(cx) {
+            return;
+        }
+        let file = if self.global {
+            self.global_file(&name, cx)
+        } else {
+            self.session
+                .read(cx)
+                .root
+                .clone()
+                .map(|root| (root, name.clone()))
+        };
+        let result = match file {
+            Some((root, file)) => {
+                let made = if copy {
+                    edit::duplicate_environment(&root, &file)
+                } else {
+                    edit::rename_environment(&root, &file, &new)
+                };
+                made.map_err(|e| e.to_string()).inspect(|made| {
+                    // Secret values are stored under the environment's name.
+                    self.session.update(cx, |session, _| {
+                        if let Some(values) = session.secrets.get_mut(&root) {
+                            let stored = if copy {
+                                values.get(&name).cloned()
+                            } else {
+                                values.remove(&name)
+                            };
+                            if let Some(stored) = stored {
+                                values.insert(made.clone(), stored);
+                                let _ = session.store.save_secrets(&session.secrets);
+                            }
+                        }
+                        if !copy && session.env_name.as_ref() == Some(&name) {
+                            session.env_name = Some(made.clone());
+                        }
+                        session.load_globals();
+                    });
+                })
+            }
+            None => {
+                let made = if copy {
+                    (1..)
+                        .map(|n| match n {
+                            1 => format!("{name} copy"),
+                            n => format!("{name} copy {n}"),
+                        })
+                        .find(|made| !self.names.contains(made))
+                        .unwrap_or_default()
+                } else {
+                    new.trim().to_string()
+                };
+                if made != name && self.names.contains(&made) {
+                    Err("this environment already exists".to_string())
+                } else {
+                    self.session.update(cx, |session, _| {
+                        let found = session.globals.iter().position(|g| g.name == name);
+                        if let Some(at) = found {
+                            if copy {
+                                let mut new = session.globals[at].clone();
+                                new.name = made.clone();
+                                session.globals.push(new);
+                            } else {
+                                session.globals[at].name = made.clone();
+                                if session.settings.global_environment.as_ref() == Some(&name) {
+                                    session.choose_global(Some(made.clone()));
+                                }
+                            }
+                        }
+                    });
+                    self.store_globals(cx);
+                    Ok(made)
+                }
+            }
+        };
+        match result {
+            Ok(made) => {
+                self.load(Some(made), window, cx);
+                cx.emit(Saved);
+            }
+            Err(error) => {
+                self.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
     fn switch(&mut self, global: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.global != global && (!self.edited || self.save(cx)) {
             self.global = global;
@@ -394,8 +502,7 @@ impl EnvEditor {
                     let this = this.clone();
                     let checked = current == choice;
                     menu = menu.item(
-                        PopupMenuItem::new(choice.clone().unwrap_or_else(|| "Nothing".into()))
-                            .checked(checked)
+                        bruno::choice(choice.clone().unwrap_or_else(|| "Nothing".into()), checked)
                             .on_click(move |_, _, cx| {
                                 let choice = choice.clone();
                                 this.update(cx, |this, cx| {
@@ -418,22 +525,55 @@ impl EnvEditor {
     }
 }
 
-impl Render for EnvEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
-        let red = theme::status_color(500, cx.theme().is_dark());
+impl EnvEditor {
+    fn ask_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        dialogs::prompt(
+            "New environment",
+            String::new(),
+            "Create",
+            window,
+            cx,
+            move |name, window, cx| this.update(cx, |this, cx| this.create(name, window, cx)),
+        );
+    }
 
-        let list =
-            v_flex()
-                .w(px(200.))
-                .flex_shrink_0()
-                .h_full()
-                .p_2()
-                .gap_1()
-                .border_r_1()
-                .border_color(border)
-                .child(h_flex().gap_1().pb_1().children(
+    /// The column of environments, with its search.
+    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx.theme().is_dark());
+        let hover = theme::hex(colors.row_hover);
+        let green = theme::status_color(200, cx.theme().is_dark());
+        let session = self.session.read(cx);
+        let active = if self.global {
+            session.global().map(|g| g.name.clone())
+        } else {
+            session.env_name.clone()
+        };
+        let filter = self.search.read(cx).value().trim().to_lowercase();
+
+        let header = h_flex()
+            .h(r(28.))
+            .px(r(6.))
+            .gap(r(4.))
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(r(theme::SMALL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Environments"),
+            )
+            .child(
+                bruno::icon_button("new-environment", IconName::Plus)
+                    .xsmall()
+                    .tooltip("Create environment")
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_new(window, cx))),
+            );
+        let scope =
+            h_flex()
+                .px(r(4.))
+                .gap(r(4.))
+                .children(
                     [(false, "Collection"), (true, "Global")].map(|(global, label)| {
                         Button::new(label)
                             .ghost()
@@ -444,112 +584,252 @@ impl Render for EnvEditor {
                                 this.switch(global, window, cx)
                             }))
                     }),
-                ))
-                .children(self.names.iter().enumerate().map(|(index, name)| {
+                );
+        let rows =
+            self.names
+                .iter()
+                .enumerate()
+                .filter(|(_, name)| name.to_lowercase().contains(&filter))
+                .map(|(index, name)| {
+                    let chosen = self.selected.as_ref() == Some(name);
                     let name = name.clone();
-                    Button::new(("environment", index))
-                        .ghost()
-                        .small()
-                        .selected(self.selected.as_ref() == Some(&name))
-                        .label(name.clone())
+                    h_flex()
+                        .id(("environment", index))
+                        .h(r(25.6))
+                        .px(r(8.))
+                        .gap(r(8.))
+                        .items_center()
+                        .rounded(r(6.))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .when(chosen, |this| this.bg(hover))
+                        .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                        .when(active.as_ref() == Some(&name), |this| {
+                            this.child(icons::icon("check").size(r(16.)).text_color(green))
+                        })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.select(name.clone(), window, cx)
                         }))
-                }))
-                .child(
-                    Button::new("new-environment")
-                        .outline()
-                        .small()
-                        .icon(IconName::Plus)
-                        .label("New environment")
-                        .on_click(cx.listener(|_, _, window, cx| {
-                            let this = cx.entity();
-                            dialogs::prompt(
-                                "New environment",
-                                String::new(),
-                                "Create",
-                                window,
-                                cx,
-                                move |name, window, cx| {
-                                    this.update(cx, |this, cx| this.create(name, window, cx))
-                                },
-                            );
-                        })),
-                );
+                })
+                .collect::<Vec<_>>();
 
-        let editor = v_flex()
-            .id("environment-editor")
+        v_flex()
+            .w(r(240.))
+            .flex_shrink_0()
+            .h_full()
+            .p(r(8.))
+            .gap(r(6.))
+            .border_r_1()
+            .border_color(theme::hex(colors.table_border))
+            .child(header)
+            .child(scope)
+            .child(
+                div().px(r(4.)).child(
+                    Input::new(&self.search)
+                        .small()
+                        .prefix(icons::icon("search").size(r(13.)))
+                        .cleanable(true),
+                ),
+            )
+            .child(
+                v_flex()
+                    .id("environment-list")
+                    .flex_1()
+                    .min_h_0()
+                    .px(r(4.))
+                    .gap(r(1.))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+    }
+
+    /// The name of the open environment with what can be done with it.
+    fn heading(&self, name: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx.theme().is_dark());
+        let icon = theme::hex(colors.icon);
+        let action = |id: &'static str, glyph: &'static str, tooltip: &'static str| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(icons::icon(glyph))
+                .text_color(icon)
+                .tooltip(tooltip)
+        };
+        h_flex()
+            .px(r(20.))
+            .py(r(8.))
+            .gap(r(2.))
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name.to_string()),
+            )
+            .children((!self.global).then(|| self.parent_menu(cx)))
+            .child(
+                action("rename-environment", "edit", "Rename").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        let view = cx.entity();
+                        let name = this.selected.clone().unwrap_or_default();
+                        dialogs::prompt(
+                            "Rename environment",
+                            name,
+                            "Rename",
+                            window,
+                            cx,
+                            move |new, window, cx| {
+                                view.update(cx, |view, cx| view.rename(new, false, window, cx))
+                            },
+                        );
+                    },
+                )),
+            )
+            .child(action("copy-environment", "copy", "Copy").on_click(
+                cx.listener(|this, _, window, cx| this.rename(String::new(), true, window, cx)),
+            ))
+            .child(
+                action("delete-environment", "trash", "Delete").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        let view = cx.entity();
+                        let name = this.selected.clone().unwrap_or_default();
+                        dialogs::confirm(
+                            "Delete environment",
+                            format!("Delete `{name}`?"),
+                            "Delete",
+                            window,
+                            cx,
+                            move |window, cx| view.update(cx, |view, cx| view.delete(window, cx)),
+                        );
+                    },
+                )),
+            )
+    }
+
+    /// The Variables and Secrets tabs with their table, and Save below.
+    fn details(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let secrets = !self.global || self.shared;
+        let secret_tab = secrets && self.secret_tab;
+        let count = |editor: &Entity<RowsEditor>, cx: &Context<Self>| {
+            let filled = editor.read(cx).values(cx).len();
+            (filled > 0).then(|| SharedString::from(filled.to_string()))
+        };
+        let mut tabs = vec![bruno::Tab {
+            label: "Variables".into(),
+            mark: count(&self.variables, cx),
+        }];
+        if secrets {
+            tabs.push(bruno::Tab {
+                label: "Secrets".into(),
+                mark: count(&self.secrets, cx),
+            });
+        }
+        let view = cx.entity();
+        let tabs = bruno::tabs(
+            "environment-tabs",
+            tabs,
+            usize::from(secret_tab),
+            false,
+            cx,
+            move |index, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.secret_tab = index == 1;
+                    cx.notify();
+                })
+            },
+        );
+        let note = if secret_tab {
+            Some("Secret values stay on this computer, unencrypted, outside the collection.")
+        } else if self.global && !self.shared {
+            Some(
+                "Global variables are seen by every collection and stay on this computer, \
+                 unencrypted.",
+            )
+        } else {
+            None
+        };
+
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .px(r(20.))
+            .gap(r(8.))
+            .child(tabs)
+            .child(
+                v_flex()
+                    .id("environment-editor")
+                    .flex_1()
+                    .min_h_0()
+                    .pt(r(4.))
+                    .gap(r(8.))
+                    .overflow_y_scroll()
+                    .child(if secret_tab {
+                        self.secrets.clone()
+                    } else {
+                        self.variables.clone()
+                    })
+                    .children(note.map(|note| div().text_color(muted).child(note))),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .py(r(12.))
+                    .gap(r(8.))
+                    .child(
+                        bruno::button("save-environment")
+                            .primary()
+                            .label("Save")
+                            .disabled(!self.edited)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.save(cx);
+                            })),
+                    )
+                    .child(
+                        bruno::button("reset-environment")
+                            .ghost()
+                            .label("Reset")
+                            .disabled(!self.edited)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let name = this.selected.clone();
+                                this.load(name, window, cx)
+                            })),
+                    ),
+            )
+    }
+}
+
+impl Render for EnvEditor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let red = theme::status_color(500, cx.theme().is_dark());
+        let list = self.list(cx);
+        let page = v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
-            .p_3()
-            .gap_2()
-            .overflow_y_scroll()
-            .children(
-                self.error
-                    .clone()
-                    .map(|e| div().text_color(red).child(SharedString::from(e))),
-            )
-            .map(|this| match &self.selected {
-                None => this.child(div().text_color(muted).child("No environment yet.")),
-                Some(name) => this
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(name.clone())
-                            .when(self.edited, |this| {
-                                this.child(div().text_color(muted).child("• not saved"))
-                            })
-                            .child(
-                                Button::new("save-environment")
-                                    .primary()
-                                    .xsmall()
-                                    .label("Save")
-                                    .disabled(!self.edited)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.save(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("delete-environment")
-                                    .outline()
-                                    .xsmall()
-                                    .label("Delete")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        let view = cx.entity();
-                                        let name = this.selected.clone().unwrap_or_default();
-                                        dialogs::confirm(
-                                            "Delete environment",
-                                            format!("Delete `{name}` and its file?"),
-                                            "Delete",
-                                            window,
-                                            cx,
-                                            move |window, cx| {
-                                                view.update(cx, |view, cx| view.delete(window, cx))
-                                            },
-                                        );
-                                    })),
-                            ),
-                    )
-                    .when(!self.global, |this| this.child(self.parent_menu(cx)))
-                    .child(div().pt_2().text_color(muted).child("Variables"))
-                    .child(self.variables.clone())
-                    .when(!self.global || self.shared, |this| {
-                        this.child(div().pt_3().text_color(muted).child(
-                            "Secrets (values stay on this computer, unencrypted, \
-                             outside the collection)",
-                        ))
-                        .child(self.secrets.clone())
-                    })
-                    .when(self.global && !self.shared, |this| {
-                        this.child(div().pt_3().text_color(muted).child(
-                            "Global variables are seen by every collection and stay on \
-                             this computer, unencrypted.",
-                        ))
-                    }),
+            .children(self.error.clone().map(|e| {
+                div()
+                    .px(r(20.))
+                    .text_color(red)
+                    .child(SharedString::from(e))
+            }))
+            .map(|this| match self.selected.clone() {
+                None => this.child(
+                    div()
+                        .px(r(20.))
+                        .py(r(12.))
+                        .text_color(muted)
+                        .child("No environment yet."),
+                ),
+                Some(name) => {
+                    let heading = self.heading(&name, cx);
+                    this.child(heading).child(self.details(cx))
+                }
             });
 
-        h_flex().size_full().items_start().child(list).child(editor)
+        h_flex().size_full().items_start().child(list).child(page)
     }
 }

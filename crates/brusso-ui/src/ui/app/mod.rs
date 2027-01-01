@@ -5,6 +5,7 @@ mod chrome;
 mod main_area;
 mod sidebar;
 
+use crate::ui::bruno::BrunoDialog as _;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -251,13 +252,13 @@ fn ask_before_closing(
     window.open_dialog(cx, move |dialog, _, _| {
         let view = view.clone();
         dialog
-            .title("Unsaved changes")
+            .bruno("Unsaved changes")
             .child(format!("Not saved: {names}"))
             .footer(
                 DialogFooter::new()
                     .child(
                         Button::new("keep-open")
-                            .outline()
+                            .ghost()
                             .label("Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

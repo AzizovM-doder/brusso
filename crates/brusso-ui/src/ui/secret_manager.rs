@@ -1,6 +1,8 @@
 //! The window that names an environment's secrets in a secret manager, and
 //! says which file holds the keys to it.
 
+use crate::ui::bruno;
+use crate::ui::bruno::BrunoDialog as _;
 use std::path::{Path, PathBuf};
 
 use brusso_run::{
@@ -18,7 +20,7 @@ use gpui_component::{
     dialog::DialogFooter,
     h_flex,
     input::{Input, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::DropdownMenu as _,
     v_flex, ActiveTheme as _, Sizable as _, WindowExt as _,
 };
 
@@ -202,16 +204,14 @@ impl Render for Form {
                         .dropdown_menu(move |mut menu, _, _| {
                             for (id, label) in PROVIDERS {
                                 let this = this.clone();
-                                menu = menu.item(
-                                    PopupMenuItem::new(label).checked(id == provider).on_click(
-                                        move |_, _, cx| {
-                                            this.update(cx, |this, cx| {
-                                                this.provider = id;
-                                                cx.notify();
-                                            })
-                                        },
-                                    ),
-                                );
+                                menu = menu.item(bruno::choice(label, id == provider).on_click(
+                                    move |_, _, cx| {
+                                        this.update(cx, |this, cx| {
+                                            this.provider = id;
+                                            cx.notify();
+                                        })
+                                    },
+                                ));
                             }
                             menu
                         }),
@@ -315,14 +315,14 @@ pub fn open(
         let save = view.clone();
         let fetch = view.clone();
         dialog
-            .title("Secret manager")
+            .bruno("Secret manager")
             .w(px(720.))
             .child(view.clone())
             .footer(
                 DialogFooter::new()
                     .child(
                         Button::new("close")
-                            .outline()
+                            .ghost()
                             .label("Close")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

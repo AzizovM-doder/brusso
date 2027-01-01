@@ -22,7 +22,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Editor, EditorState, Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::DropdownMenu as _,
     resizable::{h_resizable, resizable_panel, v_resizable},
     v_flex, ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
 };
@@ -818,7 +818,7 @@ impl RequestPanel {
                 for (index, (path, kind)) in methods.iter().enumerate() {
                     let this = this.clone();
                     let text = SharedString::from(format!("{path}  ({kind})"));
-                    menu = menu.item(PopupMenuItem::new(text).checked(*path == chosen).on_click(
+                    menu = menu.item(bruno::choice(text, *path == chosen).on_click(
                         move |_, _, cx| this.update(cx, |this, cx| this.choose_method(index, cx)),
                     ));
                 }
@@ -828,7 +828,7 @@ impl RequestPanel {
                 } else {
                     "Reload methods"
                 };
-                menu.item(PopupMenuItem::new(load).on_click(move |_, window, cx| {
+                menu.item(bruno::item(load).on_click(move |_, window, cx| {
                     this.update(cx, |this, cx| this.load_methods(false, window, cx))
                 }))
             })
@@ -981,13 +981,13 @@ impl RequestPanel {
                                     for kind in KINDS {
                                         let this = this.clone();
                                         menu = menu.item(
-                                            PopupMenuItem::new(kind)
-                                                .checked(current == kind)
-                                                .on_click(move |_, _, cx| {
+                                            bruno::choice(kind, current == kind).on_click(
+                                                move |_, _, cx| {
                                                     this.update(cx, |this, cx| {
                                                         this.set_message_kind(kind, cx)
                                                     })
-                                                }),
+                                                },
+                                            ),
                                         );
                                     }
                                     menu

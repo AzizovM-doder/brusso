@@ -1,5 +1,6 @@
 //! The application's settings dialog.
 
+use crate::ui::bruno::BrunoDialog as _;
 use gpui::{
     div, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     Styled as _, Window,
@@ -175,11 +176,11 @@ pub fn open(
     let report = std::rc::Rc::new(report);
     window.open_dialog(cx, move |dialog, _, _| {
         let (saved, report) = (form.clone(), report.clone());
-        dialog.title("Settings").child(form.clone()).footer(
+        dialog.bruno("Settings").child(form.clone()).footer(
             DialogFooter::new()
                 .child(
                     Button::new("cancel")
-                        .outline()
+                        .ghost()
                         .label("Cancel")
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )

@@ -1,6 +1,7 @@
 //! The "Import" and "Export" windows. Paths can be typed, so both work where
 //! the system has no file picker.
 
+use crate::ui::bruno::BrunoDialog as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -258,14 +259,14 @@ pub fn import(
     window.open_dialog(cx, move |dialog, _, _| {
         let form = body.clone();
         dialog
-            .title("Import")
+            .bruno("Import")
             .w(px(560.))
             .child(body.clone())
             .footer(
                 DialogFooter::new()
                     .child(
                         Button::new("cancel")
-                            .outline()
+                            .ghost()
                             .label("Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
@@ -406,14 +407,14 @@ pub fn export(
     window.open_dialog(cx, move |dialog, _, _| {
         let form = body.clone();
         dialog
-            .title("Export collection")
+            .bruno("Export collection")
             .w(px(560.))
             .child(body.clone())
             .footer(
                 DialogFooter::new()
                     .child(
                         Button::new("cancel")
-                            .outline()
+                            .ghost()
                             .label("Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

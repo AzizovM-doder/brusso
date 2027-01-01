@@ -1,5 +1,6 @@
 //! The collections column: header, search and the tree.
 
+use crate::ui::bruno;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -54,7 +55,7 @@ fn menu_item(
     command: Command,
 ) -> PopupMenuItem {
     let (view, path) = (view.clone(), path.to_path_buf());
-    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+    bruno::item(label).on_click(move |_, window, cx| {
         view.update(cx, |this, cx| {
             this.command(command, path.clone(), window, cx)
         })
@@ -269,18 +270,18 @@ impl BrussoApp {
                             .separator();
                     }
                     let (new, open, bruno) = (this.clone(), this.clone(), this.clone());
-                    menu.item(PopupMenuItem::new("New collection…").on_click(
-                        move |_, window, cx| {
+                    menu.item(
+                        bruno::item("New collection…").on_click(move |_, window, cx| {
                             new.update(cx, |this, cx| this.new_collection(window, cx))
-                        },
-                    ))
+                        }),
+                    )
                     .item(
-                        PopupMenuItem::new("Open collection…").on_click(move |_, window, cx| {
+                        bruno::item("Open collection…").on_click(move |_, window, cx| {
                             open.update(cx, |this, cx| this.pick_folder(window, cx))
                         }),
                     )
                     .item(
-                        PopupMenuItem::new("Open what Bruno has").on_click(move |_, _, cx| {
+                        bruno::item("Open what Bruno has").on_click(move |_, _, cx| {
                             bruno.update(cx, |this, cx| this.import_bruno(cx))
                         }),
                     )
@@ -298,45 +299,39 @@ impl BrussoApp {
                     let (collapse, expand) = (this.clone(), this.clone());
                     let (import, export) = (this.clone(), this.clone());
                     let (search, history, cookies) = (this.clone(), this.clone(), this.clone());
-                    menu = menu.item(PopupMenuItem::new("Import…").on_click(
-                        move |_, window, cx| {
-                            import.update(cx, |this, cx| this.import_file(window, cx))
-                        },
-                    ));
+                    menu = menu.item(bruno::item("Import…").on_click(move |_, window, cx| {
+                        import.update(cx, |this, cx| this.import_file(window, cx))
+                    }));
                     if open_root {
-                        menu = menu.item(PopupMenuItem::new("Export collection…").on_click(
+                        menu = menu.item(bruno::item("Export collection…").on_click(
                             move |_, window, cx| {
                                 export.update(cx, |this, cx| this.export_collection(window, cx))
                             },
                         ));
                     }
                     if open_root {
-                        menu = menu.item(PopupMenuItem::new("Search requests (Ctrl+K)").on_click(
+                        menu = menu.item(bruno::item("Search requests (Ctrl+K)").on_click(
                             move |_, window, cx| {
                                 search.update(cx, |this, cx| this.open_search(window, cx))
                             },
                         ));
                     }
                     menu = menu
-                        .item(
-                            PopupMenuItem::new("History…").on_click(move |_, window, cx| {
-                                history.update(cx, |this, cx| this.open_history(window, cx))
-                            }),
-                        )
-                        .item(
-                            PopupMenuItem::new("Cookies…").on_click(move |_, window, cx| {
-                                cookies.update(cx, |this, cx| this.open_cookies(window, cx))
-                            }),
-                        );
+                        .item(bruno::item("History…").on_click(move |_, window, cx| {
+                            history.update(cx, |this, cx| this.open_history(window, cx))
+                        }))
+                        .item(bruno::item("Cookies…").on_click(move |_, window, cx| {
+                            cookies.update(cx, |this, cx| this.open_cookies(window, cx))
+                        }));
                     menu.separator()
-                        .item(PopupMenuItem::new("Collapse all folders").on_click(
-                            move |_, _, cx| collapse.update(cx, |this, cx| this.collapse_all(cx)),
-                        ))
                         .item(
-                            PopupMenuItem::new("Expand all folders").on_click(move |_, _, cx| {
-                                expand.update(cx, |this, cx| this.expand_all(cx))
+                            bruno::item("Collapse all folders").on_click(move |_, _, cx| {
+                                collapse.update(cx, |this, cx| this.collapse_all(cx))
                             }),
                         )
+                        .item(bruno::item("Expand all folders").on_click(move |_, _, cx| {
+                            expand.update(cx, |this, cx| this.expand_all(cx))
+                        }))
                 })
         };
 

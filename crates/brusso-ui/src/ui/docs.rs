@@ -1,5 +1,6 @@
 //! The window that writes a collection's HTML documentation.
 
+use crate::ui::bruno::BrunoDialog as _;
 use std::path::PathBuf;
 
 use brusso_run::{collection::Collection, docs, docs::DocsOptions};
@@ -130,14 +131,14 @@ pub fn open(root: PathBuf, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, _| {
         let form = view.clone();
         dialog
-            .title("Generate documentation")
+            .bruno("Generate documentation")
             .w(px(640.))
             .child(view.clone())
             .footer(
                 DialogFooter::new()
                     .child(
                         Button::new("close")
-                            .outline()
+                            .ghost()
                             .label("Close")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

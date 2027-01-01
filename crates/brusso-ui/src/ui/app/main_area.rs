@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::DropdownMenu as _,
     v_flex, ActiveTheme as _, Icon, Sizable as _,
 };
 use gpui_kit_assets::IconName;
@@ -64,8 +64,7 @@ impl BrussoApp {
                     let this = view.clone();
                     let checked = selected == name;
                     menu = menu.item(
-                        PopupMenuItem::new(name.unwrap_or_else(|| "No Environment".into()))
-                            .checked(checked)
+                        bruno::choice(name.unwrap_or_else(|| "No Environment".into()), checked)
                             .on_click(move |_, _, cx| {
                                 this.update(cx, |this, cx| this.select_environment(index, cx))
                             }),
@@ -77,8 +76,7 @@ impl BrussoApp {
                         let this = view.clone();
                         let checked = global == name;
                         menu = menu.item(
-                            PopupMenuItem::new(name.clone().unwrap_or_else(|| "None".into()))
-                                .checked(checked)
+                            bruno::choice(name.clone().unwrap_or_else(|| "None".into()), checked)
                                 .on_click(move |_, _, cx| {
                                     let name = name.clone();
                                     this.update(cx, |this, cx| this.select_global(name, cx))
@@ -88,11 +86,9 @@ impl BrussoApp {
                 }
                 let this = view.clone();
                 menu.separator()
-                    .item(
-                        PopupMenuItem::new("Configure…").on_click(move |_, window, cx| {
-                            this.update(cx, |this, cx| this.open_environments(window, cx))
-                        }),
-                    )
+                    .item(bruno::item("Configure…").on_click(move |_, window, cx| {
+                        this.update(cx, |this, cx| this.open_environments(window, cx))
+                    }))
             })
     }
 
@@ -204,6 +200,9 @@ impl BrussoApp {
                             .border_color(line)
                             .border_b_0()
                             .rounded_t(r(8.))
+                            .relative()
+                            .child(bruno::tab_ear(true, background, line))
+                            .child(bruno::tab_ear(false, background, line))
                     } else {
                         this.h(r(32.))
                             .mb(r(4.))

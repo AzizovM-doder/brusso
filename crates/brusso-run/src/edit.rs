@@ -506,6 +506,77 @@ pub fn save_environment(
     Ok(())
 }
 
+/// Gives an environment another file name. Returns the name it has now.
+pub fn rename_environment(root: &Path, name: &str, new: &str) -> io::Result<String> {
+    let from = environment_file(root, name)?;
+    let to = environment_file(root, new)?;
+    let stored = file_name(new)?;
+    if from == to {
+        return Ok(stored);
+    }
+    if to.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "this environment already exists",
+        ));
+    }
+    fs::rename(&from, &to)?;
+    set_environment_name(&to, &stored)?;
+    // Environments that inherit from it follow the new name.
+    for child in collection::Collection::open(root)?.environments {
+        if child.extends.as_deref() == Some(name) {
+            set_environment_parent(root, &child.name, Some(&stored))?;
+        }
+    }
+    Ok(stored)
+}
+
+/// Copies an environment next to itself. Returns the copy's name.
+pub fn duplicate_environment(root: &Path, name: &str) -> io::Result<String> {
+    let from = environment_file(root, name)?;
+    for n in 1..1000 {
+        let copy = if n == 1 {
+            format!("{name} copy")
+        } else {
+            format!("{name} copy {n}")
+        };
+        let to = environment_file(root, &copy)?;
+        if !to.exists() {
+            create(&to, &fs::read_to_string(&from)?)?;
+            set_environment_name(&to, &copy)?;
+            return file_name(&copy);
+        }
+    }
+    Err(io::Error::other("too many copies"))
+}
+
+/// A YAML environment also says its name inside the file.
+fn set_environment_name(file: &Path, name: &str) -> io::Result<()> {
+    if Format::of_file(file) != Format::Yml {
+        return Ok(());
+    }
+    let text = fs::read_to_string(file)?;
+    let quoted = serde_json::to_string(name).map_err(io::Error::other)?;
+    let mut found = false;
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if !found && line.starts_with("name:") {
+            found = true;
+            out.push_str("name: ");
+            out.push_str(&quoted);
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
+        } else {
+            out.push_str(line);
+        }
+    }
+    if found {
+        fs::write(file, out)?;
+    }
+    Ok(())
+}
+
 /// Sets or clears the environment `name` inherits from.
 /// Names (or removes) an environment's secrets in a secret manager.
 pub fn set_external_secrets(

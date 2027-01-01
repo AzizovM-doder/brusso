@@ -1,5 +1,6 @@
 //! The history, cookie and search windows.
 
+use crate::ui::bruno::BrunoDialog as _;
 use std::{path::PathBuf, rc::Rc};
 
 use brusso_run::{
@@ -26,7 +27,7 @@ pub type Open = Rc<dyn Fn(PathBuf, PathBuf, &mut Window, &mut App)>;
 
 fn close_button() -> Button {
     Button::new("close")
-        .outline()
+        .ghost()
         .label("Close")
         .on_click(|_, window, cx| window.close_dialog(cx))
 }
@@ -102,7 +103,7 @@ pub fn history(session: Entity<Session>, open: Open, window: &mut Window, cx: &m
     window.open_dialog(cx, move |dialog, _, _| {
         let (session, view_) = (session.clone(), view.clone());
         dialog
-            .title("History")
+            .bruno("History")
             .w(px(760.))
             .child(view.clone())
             .footer(
@@ -244,7 +245,7 @@ pub fn cookies(session: Entity<Session>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, _| {
         let (session, view_) = (session.clone(), view.clone());
         dialog
-            .title("Cookies")
+            .bruno("Cookies")
             .w(px(760.))
             .child(view.clone())
             .footer(
@@ -397,7 +398,7 @@ pub fn examples(path: PathBuf, changed: Rc<dyn Fn(&mut App)>, window: &mut Windo
     });
     window.open_dialog(cx, move |dialog, _, _| {
         dialog
-            .title("Response examples")
+            .bruno("Response examples")
             .w(px(760.))
             .child(view.clone())
             .footer(DialogFooter::new().child(close_button()))
@@ -563,7 +564,7 @@ pub fn search(collection: &Collection, open: Open, window: &mut Window, cx: &mut
         }
     });
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title("Search").w(px(760.)).child(view.clone())
+        dialog.bruno("Search").w(px(760.)).child(view.clone())
     });
     query.update(cx, |input, cx| input.focus(window, cx));
 }

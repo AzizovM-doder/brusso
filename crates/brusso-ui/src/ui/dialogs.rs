@@ -1,5 +1,6 @@
 //! Small modal questions.
 
+use crate::ui::bruno::BrunoDialog as _;
 use std::rc::Rc;
 
 use gpui::{div, App, AppContext as _, ParentElement as _, SharedString, Styled as _, Window};
@@ -49,11 +50,11 @@ pub fn prompt(
     let field = input.clone();
     window.open_dialog(cx, move |dialog, _, _| {
         let finish = finish.clone();
-        dialog.title(title).child(Input::new(&field)).footer(
+        dialog.bruno(title).child(Input::new(&field)).footer(
             DialogFooter::new()
                 .child(
                     Button::new("cancel")
-                        .outline()
+                        .ghost()
                         .label("Cancel")
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
@@ -81,11 +82,11 @@ pub fn confirm(
     let on_ok = Rc::new(on_ok);
     window.open_dialog(cx, move |dialog, _, _| {
         let on_ok = on_ok.clone();
-        dialog.title(title).child(div().child(text.clone())).footer(
+        dialog.bruno(title).child(div().child(text.clone())).footer(
             DialogFooter::new()
                 .child(
                     Button::new("cancel")
-                        .outline()
+                        .ghost()
                         .label("Cancel")
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
@@ -144,7 +145,7 @@ pub fn questions(
     window.open_dialog(cx, move |dialog, _, _| {
         let finish = finish.clone();
         dialog
-            .title(title)
+            .bruno(title)
             .child(
                 v_flex()
                     .gap_2()
@@ -158,7 +159,7 @@ pub fn questions(
                 DialogFooter::new()
                     .child(
                         Button::new("cancel")
-                            .outline()
+                            .ghost()
                             .label("Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

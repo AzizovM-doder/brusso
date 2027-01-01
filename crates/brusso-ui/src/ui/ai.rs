@@ -1,6 +1,8 @@
 //! The AI window: writes a script, tests or documentation for the request in
 //! the tab, shows it, and puts it into the request only when asked to.
 
+use crate::ui::bruno;
+use crate::ui::bruno::BrunoDialog as _;
 use brusso_run::{
     ai::{self, Ask, Kind, Settings, DEFAULT_MODEL, PROVIDERS},
     report::ReportOptions,
@@ -15,7 +17,7 @@ use gpui_component::{
     dialog::DialogFooter,
     h_flex,
     input::{Editor, EditorState, Input, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::DropdownMenu as _,
     v_flex, ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
 };
 
@@ -150,15 +152,14 @@ impl Render for Form {
                 .dropdown_menu(move |mut menu, _, _| {
                     for (value, label) in Kind::ALL {
                         let this = this.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new(label).checked(value == kind).on_click(
-                                move |_, _, cx| {
-                                    this.update(cx, |this, cx| {
-                                        this.kind = value;
-                                        cx.notify();
-                                    })
-                                },
-                            ));
+                        menu = menu.item(bruno::choice(label, value == kind).on_click(
+                            move |_, _, cx| {
+                                this.update(cx, |this, cx| {
+                                    this.kind = value;
+                                    cx.notify();
+                                })
+                            },
+                        ));
                     }
                     menu
                 })
@@ -225,13 +226,13 @@ impl Render for Form {
                                         for (id, label) in PROVIDERS {
                                             let this = this.clone();
                                             menu = menu.item(
-                                                PopupMenuItem::new(label)
-                                                    .checked(id == chosen)
-                                                    .on_click(move |_, window, cx| {
+                                                bruno::choice(label, id == chosen).on_click(
+                                                    move |_, window, cx| {
                                                         this.update(cx, |this, cx| {
                                                             this.choose_provider(id, window, cx)
                                                         })
-                                                    }),
+                                                    },
+                                                ),
                                             );
                                         }
                                         menu
@@ -366,14 +367,14 @@ pub fn open(
             })
         };
         dialog
-            .title("AI assistant")
+            .bruno("AI assistant")
             .w(px(760.))
             .child(view.clone())
             .footer(
                 DialogFooter::new()
                     .child(
                         Button::new("close")
-                            .outline()
+                            .ghost()
                             .label("Close")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

@@ -1,6 +1,7 @@
 //! The mock server window. The server keeps running after the window is
 //! closed, until Stop or until Brusso quits.
 
+use crate::ui::bruno::BrunoDialog as _;
 use std::{path::PathBuf, time::Duration};
 
 use brusso_run::{
@@ -322,13 +323,13 @@ pub fn open(view: Entity<MockView>, window: &mut Window, cx: &mut App) {
     view.update(cx, |view, cx| view.reload(cx));
     window.open_dialog(cx, move |dialog, _, _| {
         dialog
-            .title("Mock server")
+            .bruno("Mock server")
             .w(px(760.))
             .child(view.clone())
             .footer(
                 DialogFooter::new().child(
                     Button::new("close")
-                        .outline()
+                        .ghost()
                         .label("Close")
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 ),

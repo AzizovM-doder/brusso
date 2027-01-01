@@ -1,6 +1,7 @@
 //! The Git window of a collection: what changed, commit, pull, push and
 //! branches.
 
+use crate::ui::bruno::BrunoDialog as _;
 use std::{collections::BTreeSet, path::PathBuf, rc::Rc};
 
 use brusso_run::git::{Repository, Status};
@@ -416,10 +417,10 @@ pub fn open(root: PathBuf, changed: Changed, window: &mut Window, cx: &mut App) 
     });
     view.update(cx, |panel, cx| panel.run(None, window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title("Git").w(px(940.)).child(view.clone()).footer(
+        dialog.bruno("Git").w(px(940.)).child(view.clone()).footer(
             DialogFooter::new().child(
                 Button::new("close")
-                    .outline()
+                    .ghost()
                     .label("Close")
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             ),
