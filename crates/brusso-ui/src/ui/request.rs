@@ -1342,6 +1342,10 @@ impl RequestPanel {
 
     /// Keeps the cookies the answer set and notes what was sent.
     fn remember(&self, outcome: &Outcome, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| {
+            session.trace.record(outcome);
+            cx.notify();
+        });
         if outcome.sent.is_none() && outcome.response.is_none() {
             return;
         }

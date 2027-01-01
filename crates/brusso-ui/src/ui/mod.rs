@@ -25,6 +25,7 @@ mod session;
 mod settings;
 mod theme;
 mod tools;
+mod trace;
 mod vars;
 
 use std::path::PathBuf;

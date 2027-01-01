@@ -1,9 +1,12 @@
 //! The window itself: title bar, the split with the sidebar, status bar.
 
-use gpui::{div, Context, IntoElement, ParentElement as _, Render, Styled as _, Window};
+use gpui::{
+    div, prelude::FluentBuilder as _, Context, IntoElement, ParentElement as _, Render,
+    Styled as _, Window,
+};
 use gpui_component::{
     button::ButtonVariants as _, h_flex, h_resizable, menu::DropdownMenu as _, resizable_panel,
-    v_flex, ActiveTheme as _, TitleBar,
+    v_flex, v_resizable, ActiveTheme as _, TitleBar,
 };
 
 use brusso_run::config::ThemeChoice;
@@ -94,6 +97,18 @@ impl BrussoApp {
             )
             .child(
                 bruno::action(
+                    "toggle-devtools",
+                    if self.devtools.open {
+                        "bottombar-open"
+                    } else {
+                        "bottombar-closed"
+                    },
+                )
+                .tooltip("Show or hide Dev Tools")
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_devtools(cx))),
+            )
+            .child(
+                bruno::action(
                     "toggle-orientation",
                     if vertical {
                         "layout-columns"
@@ -167,6 +182,7 @@ impl BrussoApp {
                     .tooltip("Brusso on GitHub")
                     .on_click(|_, _, cx| cx.open_url("https://github.com/AzizovM-doder/brusso")),
             );
+        let errors = self.session.read(cx).trace.errors();
         let right = h_flex()
             .gap(r(12.))
             .items_center()
@@ -177,6 +193,21 @@ impl BrussoApp {
             .child(
                 bruno::status_button("status-cookies", "cookie", "Cookies")
                     .on_click(cx.listener(|this, _, window, cx| this.open_cookies(window, cx))),
+            )
+            .child(
+                bruno::status_button("status-devtools", "tool", "Dev Tools")
+                    .when(errors > 0, |this| {
+                        this.child(
+                            div()
+                                .ml(r(4.))
+                                .px(r(4.))
+                                .rounded(r(6.))
+                                .bg(theme::variable_color(false, cx.theme().is_dark()))
+                                .text_color(gpui::white())
+                                .child(errors.to_string()),
+                        )
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_devtools(cx))),
             )
             .child(div().w(gpui::px(1.)).h(r(16.)).bg(muted).opacity(0.4))
             .child(concat!("v", env!("CARGO_PKG_VERSION")));
@@ -229,7 +260,19 @@ impl Render for BrussoApp {
             .font_family(cx.theme().font_family.clone())
             .text_size(r(theme::TEXT))
             .child(self.title_bar(cx))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(div().flex_1().min_h_0().child(if self.devtools.open {
+                v_resizable("devtools-split")
+                    .child(resizable_panel().child(body))
+                    .child(
+                        resizable_panel()
+                            .size(px_of(300.))
+                            .size_range(px_of(150.)..px_of(700.))
+                            .child(self.devtools_panel(cx)),
+                    )
+                    .into_any_element()
+            } else {
+                body
+            }))
             .child(self.status_bar(cx))
     }
 }

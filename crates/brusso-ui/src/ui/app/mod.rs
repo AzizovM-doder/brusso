@@ -2,6 +2,7 @@
 //! `chrome` (title and status bar), `sidebar` and `main_area`.
 
 mod chrome;
+mod devtools;
 mod env_selector;
 mod main_area;
 mod sidebar;
@@ -100,6 +101,7 @@ pub struct BrussoApp {
     mocks: HashMap<PathBuf, Entity<mock::MockView>>,
     message: Option<String>,
     search_open: bool,
+    devtools: devtools::DevTools,
     /// The environment panel: whether it is open, which tab it shows and the
     /// text that narrows its list.
     env_open: bool,
@@ -353,6 +355,7 @@ impl BrussoApp {
             mocks: HashMap::new(),
             message,
             search_open: false,
+            devtools: devtools::DevTools::default(),
             env_open: false,
             env_global_tab: false,
             env_search,

@@ -215,6 +215,10 @@ impl RunView {
                 self.task = Some(cx.spawn(async move |this, cx| {
                     while let Some(progress) = receiver.recv().await {
                         let updated = this.update(cx, |this, cx| {
+                            this.session.update(cx, |session, cx| {
+                                session.trace.record(&progress.outcome);
+                                cx.notify();
+                            });
                             this.results.push(progress);
                             cx.notify();
                         });

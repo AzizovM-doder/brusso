@@ -4,6 +4,8 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use brusso_bru::Environment;
+
+use super::trace::Trace;
 use brusso_http::{Client, Cookies};
 use brusso_run::{
     collection::{self, Collection, EnvironmentFile},
@@ -42,6 +44,8 @@ pub struct Session {
     pub cookies: Arc<Cookies>,
     /// Requests sent, newest first.
     pub history: Vec<HistoryEntry>,
+    /// What the Dev Tools show since the program started.
+    pub trace: Trace,
 }
 
 impl Session {
@@ -67,6 +71,7 @@ impl Session {
             globals: Vec::new(),
             cookies: Arc::default(),
             history: Vec::new(),
+            trace: Trace::default(),
         };
         session.cookies = Arc::new(Cookies::from_json(&session.store.cookies()));
         session.history = session.store.history();

@@ -1030,6 +1030,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "jiff 1.1.1",
  "lsp-types",
  "prost-reflect",
  "serde",
