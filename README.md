@@ -99,6 +99,9 @@ cargo build --release -p brusso-ui
 - Import: Postman collection (v2.0, v2.1) ва environment, OpenAPI 3 ва
   Swagger 2 (JSON ё YAML). Натиҷа collection-и нави YAML аст. Роҳи файлро
   навиштан ҳам мумкин аст.
+- Import: Insomnia (v4 ва v5, бо environment-ҳо) ва WSDL 1.1 (ҳар operation-и
+  SOAP бо envelope-и намунавӣ; schema-ҳои файлҳои дигар хонда намешаванд).
+  Бо файлҳои намунавӣ санҷида шуданд, на бо export-и Insomnia-и ҳақиқӣ.
 - Export: Postman v2.1 ё OpenAPI 3 (YAML, JSON).
 - Маҳдудиятҳо: response examples ворид намешаванд; script-ҳои `pm.*` танҳо
   барои даъватҳои маъмул табдил меёбанд (боқимонда номбар мешавад); қимати
@@ -202,12 +205,15 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 ## Git
 
 Клики рост дар номи collection → **Git…**: файлҳои тағйирёфта ва diff, commit-и
-файлҳои интихобшуда, **Pull** (танҳо fast-forward), **Push**, branch.
+файлҳои интихобшуда, бекор кардани тағйироти файл, **Pull** (танҳо
+fast-forward), **Push**, branch, **Merge** (ҳангоми conflict барои ҳар файл
+**Mine** ё **Theirs**, ё **Abort merge**). Clone: тугмаи `+` → **Clone
+repository…**.
 
 - Барномаи `git`-и худи шуморо истифода мебарад. Password напурсида мешавад:
   барои remote SSH key ё credential helper лозим аст.
 - `.env`, `.pem`, `.key`, `.p12` бо ранги сурх ва бе интихоб меоянд.
-- Ҳанӯз нест: бекор кардани тағйирот, merge ва ҳалли conflict, clone.
+- Ҳанӯз нест: ҳалли conflict сатр ба сатр.
 - Дар repository-и бегона эҳтиёт бошед: commit ва pull hook-ҳои онро иҷро
   мекунанд (мисли `git` дар terminal).
 - Бо remote-и маҳаллӣ санҷида шуд, на бо GitHub.
@@ -407,7 +413,6 @@ brusso run users -r --bail --reporter-html report.html
 
 - Vault Cloud, Google Cloud ва 1Password secret-ҳо; autocomplete-и AI; mock аз
   OpenAPI ва rule-ҳои он; App дар дохили барнома.
-- Import аз Insomnia ва WSDL; clone ва бекор кардани тағйирот дар Git.
 - Автопурракунӣ дар editor-и GraphQL.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.

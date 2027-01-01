@@ -1,5 +1,5 @@
 //! The parts of Git a collection needs, through the `git` program: status,
-//! diff, commit, pull, push and branches.
+//! diff, commit, discard, pull, push, branches, merge and clone.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -14,6 +14,8 @@ pub struct Change {
     /// `M` changed, `A` added, `D` deleted, `R` renamed, `U` conflicted,
     /// `?` not yet tracked.
     pub code: char,
+    /// The old name of a renamed file.
+    pub from: Option<String>,
 }
 
 impl Change {
@@ -118,6 +120,32 @@ impl Repository {
         }))
     }
 
+    /// Clones `address` into a new folder under `parent` and returns it.
+    pub fn clone_into(address: &str, parent: &Path) -> Result<PathBuf, String> {
+        let address = address.trim();
+        let name = address
+            .trim_end_matches('/')
+            .trim_end_matches(".git")
+            .rsplit(['/', ':', '\\'])
+            .next()
+            .unwrap_or_default();
+        if address.starts_with('-') || name.is_empty() || name.starts_with('.') {
+            return Err("that is not the address of a repository".to_string());
+        }
+        let folder = parent.join(name);
+        if folder.exists() {
+            return Err(format!("{} already exists", folder.display()));
+        }
+        // `ext::` addresses name a program to run.
+        output(
+            command(parent)
+                .args(["-c", "protocol.ext.allow=never", "clone", "--"])
+                .arg(address)
+                .arg(&folder),
+        )?;
+        Ok(folder)
+    }
+
     /// Makes `collection` a new repository.
     pub fn init(collection: &Path) -> Result<(), String> {
         output(command(collection).arg("init")).map(|_| ())
@@ -177,14 +205,16 @@ impl Repository {
                     _ if xy.contains('A') => 'A',
                     _ => 'M',
                 };
+                // The old name of a renamed file follows as its own record.
+                let from = renamed
+                    .then(|| records.next())
+                    .flatten()
+                    .map(str::to_string);
                 status.changes.push(Change {
                     path: path.to_string(),
                     code,
+                    from,
                 });
-                if renamed {
-                    // The old name follows as its own record.
-                    records.next();
-                }
             }
         }
         // Git lists untracked files apart; one list by name is easier to read.
@@ -220,17 +250,110 @@ impl Repository {
         if paths.is_empty() {
             return Err("pick the files to commit".to_string());
         }
+        // Adding a conflicted file would commit its conflict markers.
+        let unresolved = output(self.git().args(["diff", "--name-only", "--diff-filter=U"]))?;
+        if !unresolved.trim().is_empty() {
+            return Err(format!(
+                "choose Mine or Theirs, or abort the merge, for: {}",
+                unresolved.trim().replace('\n', ", ")
+            ));
+        }
         // `--literal-pathspecs`: a file name is never a pattern.
         output(
             self.git()
                 .args(["--literal-pathspecs", "add", "--all", "--"])
                 .args(paths),
         )?;
+        // A merge is committed whole: Git takes no list of files for it.
+        if self.merging()? {
+            return output(self.git().args(["commit", "-m", message.trim()]));
+        }
         output(
             self.git()
                 .args(["--literal-pathspecs", "commit", "-m", message.trim(), "--"])
                 .args(paths),
         )
+    }
+
+    /// Throws away what changed in one file since the last commit. A file
+    /// Git does not track is deleted.
+    pub fn discard(&self, change: &Change) -> Result<(), String> {
+        let paths: Vec<&str> = change
+            .from
+            .iter()
+            .chain([&change.path])
+            .map(String::as_str)
+            .collect();
+        for path in paths {
+            let tracked = run(self.git().args(["cat-file", "-e", &format!("HEAD:{path}")]))?
+                .status
+                .success();
+            if tracked {
+                output(self.git().args([
+                    "--literal-pathspecs",
+                    "restore",
+                    "--source=HEAD",
+                    "--staged",
+                    "--worktree",
+                    "--",
+                    path,
+                ]))?;
+                continue;
+            }
+            // New since the last commit: out of the index, then off the disk.
+            output(self.git().args([
+                "--literal-pathspecs",
+                "rm",
+                "--cached",
+                "--force",
+                "--ignore-unmatch",
+                "--quiet",
+                "--",
+                path,
+            ]))?;
+            let file = self.top.join(path);
+            match std::fs::remove_file(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!("cannot delete {path}: {e}"))
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a merge waits to be finished or given up.
+    pub fn merging(&self) -> Result<bool, String> {
+        Ok(run(self
+            .git()
+            .args(["rev-parse", "--verify", "-q", "MERGE_HEAD"]))?
+        .status
+        .success())
+    }
+
+    /// Merges `branch` into the current one. Conflicts are left in the files
+    /// and said in the error.
+    pub fn merge(&self, branch: &str) -> Result<String, String> {
+        let branch = branch.trim();
+        if branch.is_empty() || branch.starts_with('-') {
+            return Err("that is not a branch name".to_string());
+        }
+        output(self.git().args(["merge", "--no-edit", branch]))
+    }
+
+    pub fn abort_merge(&self) -> Result<(), String> {
+        output(self.git().args(["merge", "--abort"])).map(|_| ())
+    }
+
+    /// Settles a conflicted file with this branch's version (`ours`) or the
+    /// one being merged in.
+    pub fn resolve(&self, path: &str, ours: bool) -> Result<(), String> {
+        let side = if ours { "--ours" } else { "--theirs" };
+        output(
+            self.git()
+                .args(["--literal-pathspecs", "checkout", side, "--", path]),
+        )?;
+        output(self.git().args(["--literal-pathspecs", "add", "--", path])).map(|_| ())
     }
 
     /// Takes in the upstream's commits, only when no merge is needed.
@@ -361,6 +484,70 @@ mod tests {
         repository
             .commit("remove", &["api/a b.bru".into()])
             .unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn discards_merges_and_clones() {
+        let root = std::env::temp_dir().join(format!("brusso-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        git(&work, &["init", "-b", "main"]);
+        git(&work, &["config", "user.name", "T"]);
+        git(&work, &["config", "user.email", "t@example.invalid"]);
+        git(&work, &["config", "commit.gpgsign", "false"]);
+        let write = |name: &str, text: &str| std::fs::write(work.join(name), text).unwrap();
+        let read = |name: &str| std::fs::read_to_string(work.join(name)).unwrap();
+        write("a.bru", "one\n");
+        let repository = Repository::find(&work).unwrap().unwrap();
+        repository.commit("first", &["a.bru".into()]).unwrap();
+
+        // Discarding brings a changed file back and removes a new one.
+        write("a.bru", "changed\n");
+        write("new.bru", "new\n");
+        git(&work, &["mv", "a.bru", "moved.bru"]);
+        for change in repository.status().unwrap().changes {
+            repository.discard(&change).unwrap();
+        }
+        assert_eq!(read("a.bru"), "one\n");
+        assert!(!work.join("moved.bru").exists() && !work.join("new.bru").exists());
+        assert!(repository.status().unwrap().changes.is_empty());
+
+        // A conflict is settled one file at a time, or given up.
+        repository.switch("other", true).unwrap();
+        write("a.bru", "theirs\n");
+        repository.commit("theirs", &["a.bru".into()]).unwrap();
+        repository.switch("main", false).unwrap();
+        write("a.bru", "ours\n");
+        repository.commit("ours", &["a.bru".into()]).unwrap();
+        assert!(repository.merge("other").is_err());
+        assert!(repository.merging().unwrap());
+        assert_eq!(repository.status().unwrap().changes[0].code, 'U');
+        // Conflict markers are never committed by accident.
+        assert!(repository.commit("no", &["a.bru".into()]).is_err());
+        assert!(repository.merging().unwrap());
+        repository.abort_merge().unwrap();
+        assert!(!repository.merging().unwrap());
+        assert_eq!(read("a.bru"), "ours\n");
+
+        assert!(repository.merge("other").is_err());
+        repository.resolve("a.bru", false).unwrap();
+        assert_eq!(read("a.bru"), "theirs\n");
+        repository.commit("merged", &["a.bru".into()]).unwrap();
+        assert!(!repository.merging().unwrap());
+
+        let parent = root.join("clones");
+        std::fs::create_dir_all(&parent).unwrap();
+        let cloned = Repository::clone_into(work.to_str().unwrap(), &parent).unwrap();
+        assert_eq!(cloned, parent.join("work"));
+        assert_eq!(
+            std::fs::read_to_string(cloned.join("a.bru")).unwrap(),
+            "theirs\n"
+        );
+        assert!(Repository::clone_into(work.to_str().unwrap(), &parent).is_err());
+        assert!(Repository::clone_into("--upload-pack=x", &parent).is_err());
+        assert!(Repository::clone_into("ext::sh -c true", &parent).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

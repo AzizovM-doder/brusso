@@ -209,9 +209,11 @@ impl Render for Import {
         let muted = cx.theme().muted_foreground;
         v_flex()
             .gap_3()
-            .child(div().text_color(muted).child(
-                "Postman collection or environment (JSON), or OpenAPI / Swagger (JSON, YAML).",
-            ))
+            .child(
+                div().text_color(muted).child(
+                    "Postman (collection, environment), OpenAPI / Swagger, Insomnia or WSDL.",
+                ),
+            )
             .child(field(
                 "browse-file",
                 "File",

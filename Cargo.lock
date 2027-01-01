@@ -1000,6 +1000,7 @@ dependencies = [
  "percent-encoding",
  "pulldown-cmark",
  "rand 0.8.8",
+ "roxmltree",
  "serde",
  "serde_json",
  "serde_yaml_ng",

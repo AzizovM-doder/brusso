@@ -1,10 +1,10 @@
-//! The Git window of a collection: what changed, commit, pull, push and
-//! branches.
+//! The Git window of a collection: what changed, commit, discard, pull, push,
+//! branches and merge.
 
 use crate::ui::bruno::BrunoDialog as _;
 use std::{collections::BTreeSet, path::PathBuf, rc::Rc};
 
-use brusso_run::git::{Repository, Status};
+use brusso_run::git::{Change, Repository, Status};
 use gpui::{
     div, prelude::FluentBuilder as _, px, App, AppContext as _, Context, Entity,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -16,10 +16,11 @@ use gpui_component::{
     dialog::DialogFooter,
     h_flex,
     input::{Editor, EditorState, Input, InputState},
+    menu::DropdownMenu as _,
     v_flex, ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _,
 };
 
-use super::theme;
+use super::{bruno, dialogs, icons, theme};
 
 /// Files may have changed on disk: a pull or a branch switch.
 pub type Changed = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -30,6 +31,7 @@ struct Seen {
     status: Status,
     branches: Vec<String>,
     log: Vec<String>,
+    merging: bool,
 }
 
 fn look(root: &std::path::Path) -> Result<Option<Seen>, String> {
@@ -40,6 +42,7 @@ fn look(root: &std::path::Path) -> Result<Option<Seen>, String> {
         status: repository.status()?,
         branches: repository.branches()?,
         log: repository.log(20)?,
+        merging: repository.merging()?,
         repository,
     }))
 }
@@ -70,6 +73,11 @@ enum Action {
     Pull,
     Push,
     Switch(String, bool),
+    Discard(Change),
+    Merge(String),
+    AbortMerge,
+    /// Keeps this branch's version of a conflicted file, or the other one.
+    Resolve(String, bool),
 }
 
 impl Panel {
@@ -88,7 +96,19 @@ impl Panel {
         }
         let root = self.root.clone();
         let repository = self.seen.as_ref().map(|s| s.repository.clone());
-        let touches_files = matches!(action, Some(Action::Pull | Action::Switch(..)));
+        let touches_files = matches!(
+            action,
+            Some(
+                Action::Pull
+                    | Action::Switch(..)
+                    | Action::Discard(_)
+                    | Action::Merge(_)
+                    | Action::AbortMerge
+                    | Action::Resolve(..)
+            )
+        );
+        // A merge with conflicts fails, and has still rewritten files.
+        let merge = matches!(action, Some(Action::Merge(_)));
         let committing = matches!(action, Some(Action::Commit(..)));
         let work = cx.background_executor().spawn(async move {
             let repo = || {
@@ -107,6 +127,16 @@ impl Panel {
                 Some(Action::Switch(name, create)) => repo()
                     .and_then(|r| r.switch(&name, create))
                     .map(|()| format!("Now on {name}.")),
+                Some(Action::Discard(change)) => repo()
+                    .and_then(|r| r.discard(&change))
+                    .map(|()| format!("Discarded {}.", change.path)),
+                Some(Action::Merge(name)) => repo().and_then(|r| r.merge(&name)),
+                Some(Action::AbortMerge) => repo()
+                    .and_then(|r| r.abort_merge())
+                    .map(|()| "Merge given up.".to_string()),
+                Some(Action::Resolve(path, ours)) => repo()
+                    .and_then(|r| r.resolve(&path, ours))
+                    .map(|()| format!("Resolved {path}.")),
             };
             (said, look(&root))
         });
@@ -131,7 +161,7 @@ impl Panel {
                     this.message
                         .update(cx, |input, cx| input.set_value("", window, cx));
                 }
-                if touches_files && succeeded {
+                if touches_files && (succeeded || merge) {
                     (this.changed)(window, cx);
                 }
                 let still = this.selected.clone();
@@ -286,7 +316,46 @@ impl Render for Panel {
                         let name = this.branch.read(cx).value().to_string();
                         this.run(Some(Action::Switch(name, true)), window, cx)
                     })),
-            );
+            )
+            .child({
+                let this = cx.entity();
+                let others: Vec<String> = seen
+                    .branches
+                    .iter()
+                    .filter(|name| **name != status.branch)
+                    .cloned()
+                    .collect();
+                Button::new("git-merge")
+                    .outline()
+                    .xsmall()
+                    .label("Merge")
+                    .dropdown_caret(true)
+                    .disabled(busy || seen.merging || others.is_empty())
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for name in &others {
+                            let (this, name) = (this.clone(), name.clone());
+                            menu = menu.item(bruno::item(name.clone()).on_click(
+                                move |_, window, cx| {
+                                    let action = Action::Merge(name.clone());
+                                    this.update(cx, |this, cx| this.run(Some(action), window, cx))
+                                },
+                            ));
+                        }
+                        menu
+                    })
+            })
+            .when(seen.merging, |row| {
+                row.child(
+                    Button::new("git-abort")
+                        .ghost()
+                        .xsmall()
+                        .label("Abort merge")
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.run(Some(Action::AbortMerge), window, cx)
+                        })),
+                )
+            });
         let changes =
             status.changes.iter().enumerate().map(|(index, change)| {
                 let secret = change.is_secret();
@@ -331,6 +400,52 @@ impl Render for Panel {
                                 this.select(Some(show.clone()), window, cx)
                             })),
                     )
+                    .when(change.code == 'U', |row| {
+                        row.children([(true, "Mine"), (false, "Theirs")].map(|(ours, label)| {
+                            let path = change.path.clone();
+                            Button::new((label, index))
+                                .ghost()
+                                .xsmall()
+                                .label(label)
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let action = Action::Resolve(path.clone(), ours);
+                                    this.run(Some(action), window, cx)
+                                }))
+                        }))
+                    })
+                    .when(change.code != 'U', |row| {
+                        let change = change.clone();
+                        row.child(
+                            Button::new(("git-discard", index))
+                                .ghost()
+                                .xsmall()
+                                .icon(icons::icon("undo-2"))
+                                .tooltip("Discard the changes")
+                                .disabled(busy)
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    let (this, change) = (cx.entity(), change.clone());
+                                    let lost = if change.code == '?' {
+                                        "This new file will be deleted."
+                                    } else {
+                                        "What changed since the last commit will be lost."
+                                    };
+                                    dialogs::confirm(
+                                        "Discard changes",
+                                        format!("{}: {lost}", change.path),
+                                        "Discard",
+                                        window,
+                                        cx,
+                                        move |window, cx| {
+                                            let action = Action::Discard(change.clone());
+                                            this.update(cx, |this, cx| {
+                                                this.run(Some(action), window, cx)
+                                            })
+                                        },
+                                    );
+                                })),
+                        )
+                    })
             });
         let secrets = status.changes.iter().any(|c| c.is_secret());
         let files = v_flex()

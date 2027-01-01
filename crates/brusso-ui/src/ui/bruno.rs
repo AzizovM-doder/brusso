@@ -144,6 +144,7 @@ fn menu_icon(label: &str) -> Option<&'static str> {
         "Close collection" => "close",
         "New collection" => "plus",
         "Open collection" => "folder",
+        "Clone repository" => "git",
         "Open what Bruno has" => "download",
         "Import" => "download",
         "Export collection" => "upload",

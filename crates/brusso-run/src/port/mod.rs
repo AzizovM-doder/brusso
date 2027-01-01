@@ -1,11 +1,14 @@
-//! Import from and export to Postman and OpenAPI.
+//! Import from Postman, OpenAPI, Insomnia and WSDL; export to Postman and
+//! OpenAPI.
 //!
 //! An import is read into an [`Imported`] tree first and then written out as a
 //! new YAML collection, so a file that cannot be read leaves nothing behind.
 
+mod insomnia;
 mod openapi;
 mod postman;
 mod scripts;
+mod wsdl;
 
 use std::fs;
 use std::io;
@@ -64,8 +67,8 @@ pub enum Imported {
     Environment(Environment, Vec<String>),
 }
 
-/// Reads a Postman collection or environment, or an OpenAPI 3 or Swagger 2
-/// description, and tells which it was.
+/// Reads a Postman collection or environment, an OpenAPI 3 or Swagger 2
+/// description, an Insomnia export or a WSDL file, and tells which it was.
 pub fn read(path: &Path) -> Result<Imported, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() {
@@ -81,6 +84,9 @@ pub fn read(path: &Path) -> Result<Imported, String> {
 /// [`read`] for text already in memory.
 pub fn parse(text: &str) -> Result<Imported, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if wsdl::recognizes(text) {
+        return wsdl::import(text).map(Imported::Collection);
+    }
     let value: Value = match serde_json::from_str(text) {
         Ok(value) => value,
         Err(json) => {
@@ -89,7 +95,9 @@ pub fn parse(text: &str) -> Result<Imported, String> {
             to_json(&yaml)
         }
     };
-    if value.get("openapi").is_some() || value.get("swagger").is_some() {
+    if insomnia::recognizes(&value) {
+        insomnia::import(&value).map(Imported::Collection)
+    } else if value.get("openapi").is_some() || value.get("swagger").is_some() {
         openapi::import(&value).map(Imported::Collection)
     } else if value.get("info").is_some() && value.get("item").is_some() {
         postman::import(&value).map(Imported::Collection)
@@ -97,7 +105,7 @@ pub fn parse(text: &str) -> Result<Imported, String> {
         let (environment, warnings) = postman::environment(&value);
         Ok(Imported::Environment(environment, warnings))
     } else {
-        Err("this is not a Postman collection or environment, nor an OpenAPI file".to_string())
+        Err("this is not a Postman, OpenAPI, Insomnia or WSDL file".to_string())
     }
 }
 

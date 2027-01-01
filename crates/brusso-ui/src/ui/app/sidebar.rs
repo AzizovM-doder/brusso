@@ -373,6 +373,7 @@ impl BrussoApp {
                             .separator();
                     }
                     let (new, open, bruno) = (this.clone(), this.clone(), this.clone());
+                    let cloned = this.clone();
                     menu.item(
                         bruno::item("New collection…").on_click(move |_, window, cx| {
                             new.update(cx, |this, cx| this.new_collection(window, cx))
@@ -381,6 +382,11 @@ impl BrussoApp {
                     .item(
                         bruno::item("Open collection…").on_click(move |_, window, cx| {
                             open.update(cx, |this, cx| this.pick_folder(window, cx))
+                        }),
+                    )
+                    .item(
+                        bruno::item("Clone repository…").on_click(move |_, window, cx| {
+                            cloned.update(cx, |this, cx| this.clone_repository(window, cx))
                         }),
                     )
                     .item(

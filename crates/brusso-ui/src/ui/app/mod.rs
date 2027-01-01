@@ -857,6 +857,59 @@ impl BrussoApp {
         );
     }
 
+    /// Asks for a repository and a folder, clones it there and opens what
+    /// collections it holds.
+    fn clone_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        dialogs::prompt(
+            "Clone repository (URL)",
+            String::new(),
+            "Choose folder…",
+            window,
+            cx,
+            move |address, window, cx| {
+                this.update(cx, |_, cx| {
+                    let paths = cx.prompt_for_paths(PathPromptOptions {
+                        files: false,
+                        directories: true,
+                        multiple: false,
+                        prompt: None,
+                    });
+                    cx.spawn_in(window, async move |this, cx| {
+                        let parent = match paths.await {
+                            Ok(Ok(Some(mut paths))) if !paths.is_empty() => paths.remove(0),
+                            Ok(Ok(_)) => return,
+                            _ => {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.message =
+                                        Some("The folder picker is not available.".to_string());
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                        };
+                        let _ = this.update(cx, |this, cx| {
+                            this.message = Some(format!("Cloning {address}…"));
+                            cx.notify();
+                        });
+                        let work = cx.background_executor().spawn(async move {
+                            brusso_run::git::Repository::clone_into(&address, &parent)
+                        });
+                        let cloned = work.await;
+                        let _ = this.update(cx, |this, cx| match cloned {
+                            Ok(folder) => this.open_collection(folder, cx),
+                            Err(error) => {
+                                this.message = Some(error);
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                });
+            },
+        );
+    }
+
     fn import_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity();
         port::import(self.root(), window, cx, move |done, window, cx| {
