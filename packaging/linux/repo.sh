@@ -17,7 +17,7 @@ if [ "$keys" -ne 1 ]; then
     echo "expected exactly one secret key, found $keys" >&2
     exit 1
 fi
-key=$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
+key=$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" && !seen++ { print $10 }')
 
 gpg --batch --armor --export "$key" > "$out/brusso.asc"
 

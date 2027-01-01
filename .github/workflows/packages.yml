@@ -91,7 +91,11 @@ jobs:
             echo "::warning::The GPG_PRIVATE_KEY secret is not set: tested with a throwaway key, nothing will be published."
           fi
       - name: Build repositories
-        run: packaging/linux/repo.sh dist site "$BASE_URL"
+        run: |
+          bash -x packaging/linux/repo.sh dist site "$BASE_URL" 2>&1 | tee repo.log || {
+            tail -12 repo.log | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: site
