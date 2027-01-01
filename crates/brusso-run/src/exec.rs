@@ -109,6 +109,8 @@ pub struct Context {
     pub secrets: Vec<(String, String)>,
     /// The variables of the chosen global environment.
     pub global: Vec<(String, String)>,
+    /// Which of the global variables are secrets.
+    pub global_secrets: Vec<String>,
     /// Answers to the `{{?name}}` questions, by `?name`.
     pub prompts: Vec<(String, String)>,
     pub state: State,
@@ -136,6 +138,7 @@ impl Context {
             environment: None,
             secrets: Vec::new(),
             global: Vec::new(),
+            global_secrets: Vec::new(),
             prompts: Vec::new(),
             state: State::default(),
             scripts: true,
@@ -586,7 +589,8 @@ impl Context {
                         name: name.clone(),
                         value: text_of(value),
                         source,
-                        secret: source == "environment" && secret(name),
+                        secret: (source == "environment" && secret(name))
+                            || (source == "global" && self.global_secrets.contains(name)),
                     },
                 );
             }

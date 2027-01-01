@@ -33,6 +33,8 @@ pub struct Manifest {
     pub sequential_scripts: bool,
     /// The environment to select when the collection is first opened.
     pub default_environment: Option<String>,
+    /// Names or paths inside the collection that are not part of it.
+    pub ignore: Vec<String>,
 }
 
 /// Reads `bruno.json` or `opencollection.yml`; a missing or broken file gives
@@ -66,7 +68,19 @@ pub fn manifest(root: &Path) -> Manifest {
             .pointer("/presets/defaultEnvironment")
             .and_then(|v| v.as_str())
             .map(str::to_string),
+        ignore: json
+            .get("ignore")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
     }
+}
+
+/// The global environments of the workspace in `root`.
+pub fn workspace_environments(root: &Path) -> Vec<EnvironmentFile> {
+    read_environments(&root.join("environments"), Format::Yml)
 }
 
 /// The `KEY=value` lines of the collection's `.env`, which requests read as
@@ -197,6 +211,10 @@ pub struct Row {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowKind {
+    /// The first line of a collection in a sidebar that holds several.
+    Collection {
+        open: bool,
+    },
     Folder {
         open: bool,
     },
@@ -210,8 +228,14 @@ impl Collection {
     pub fn open(root: &Path) -> std::io::Result<Self> {
         let root = root.canonicalize()?;
         let format = Format::of_collection(&root);
-        let items = read_folder(&root, 0, format)?;
-        let name = manifest(&root).name.unwrap_or_else(|| file_name(&root));
+        let manifest = manifest(&root);
+        let reader = Reader {
+            root: &root,
+            format,
+            ignore: &manifest.ignore,
+        };
+        let items = reader.folder(&root, &mut vec![root.clone()])?;
+        let name = manifest.name.clone().unwrap_or_else(|| file_name(&root));
         let environments = read_environments(&root.join("environments"), format);
         Ok(Collection {
             root,
@@ -258,43 +282,113 @@ fn push_rows(items: &[Item], depth: usize, collapsed: &HashSet<PathBuf>, rows: &
     }
 }
 
-/// Folders first, then requests; each by `seq`, then by name.
-fn read_folder(path: &Path, depth: usize, format: Format) -> std::io::Result<Vec<Item>> {
-    let mut folders = Vec::new();
-    let mut requests = Vec::new();
-    for entry in std::fs::read_dir(path)? {
-        let Ok(entry) = entry else { continue };
-        // `file_type` does not follow symlinks, so links cannot form a loop.
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        let name = file_name(&path);
-        if kind.is_dir() {
-            let skipped = name.starts_with('.')
-                || name == "node_modules"
-                || (depth == 0 && name == "environments");
-            if !skipped && depth < MAX_DEPTH {
-                folders.push(read_subfolder(path, name, depth + 1, format));
-            }
-        } else if kind.is_file()
-            && path.extension().is_some_and(|e| e == format.extension())
-            && name != format.folder_file()
-            && !(name == format.collection_file() && depth == 0)
-        {
-            if format == Format::Yml && !is_request_file(&path) {
+/// Reads the tree of one collection, following links as Bruno does.
+struct Reader<'a> {
+    root: &'a Path,
+    format: Format,
+    ignore: &'a [String],
+}
+
+impl Reader<'_> {
+    fn ignored(&self, path: &Path, name: &str) -> bool {
+        name == ".git"
+            || name == "node_modules"
+            || self.ignore.iter().any(|entry| {
+                let entry = entry.trim_end_matches('/');
+                entry == name
+                    || path
+                        .strip_prefix(self.root)
+                        .is_ok_and(|relative| relative == Path::new(entry))
+            })
+    }
+
+    /// Folders first, then requests, in Bruno's order. `above` holds the real
+    /// paths of the folders being read, so that a link cannot form a loop.
+    fn folder(&self, path: &Path, above: &mut Vec<PathBuf>) -> std::io::Result<Vec<Item>> {
+        let depth = above.len() - 1;
+        let mut folders = Vec::new();
+        let mut requests = Vec::new();
+        for entry in std::fs::read_dir(path)? {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            // Follows a link; a broken one is left out.
+            let Ok(kind) = std::fs::metadata(&path) else {
+                continue;
+            };
+            let name = file_name(&path);
+            if self.ignored(&path, &name) {
                 continue;
             }
-            requests.push(read_request(path));
+            if kind.is_dir() {
+                let skipped = depth == 0 && name == "environments";
+                if !skipped && depth < MAX_DEPTH {
+                    folders.extend(self.subfolder(path, name, above));
+                }
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|e| e == self.format.extension())
+                && name != self.format.folder_file()
+                && !(name == self.format.collection_file() && depth == 0)
+            {
+                if self.format == Format::Yml && !is_request_file(&path) {
+                    continue;
+                }
+                requests.push(read_request(path));
+            }
         }
+        requests.sort_by_cached_key(|r| (r.seq.unwrap_or(u32::MAX), r.name.to_lowercase()));
+        Ok(ordered(folders)
+            .into_iter()
+            .map(Item::Folder)
+            .chain(requests.into_iter().map(Item::Request))
+            .collect())
     }
-    folders.sort_by_cached_key(|f| (f.seq.unwrap_or(u32::MAX), f.name.to_lowercase()));
-    requests.sort_by_cached_key(|r| (r.seq.unwrap_or(u32::MAX), r.name.to_lowercase()));
-    Ok(folders
-        .into_iter()
-        .map(Item::Folder)
-        .chain(requests.into_iter().map(Item::Request))
-        .collect())
+
+    /// `None` for a link back to a folder that holds it.
+    fn subfolder(
+        &self,
+        path: PathBuf,
+        file_name: String,
+        above: &mut Vec<PathBuf>,
+    ) -> Option<Folder> {
+        let real = path.canonicalize().ok()?;
+        if above.iter().any(|a| a.starts_with(&real)) {
+            return None;
+        }
+        let settings = read_document(&path.join(self.format.folder_file())).ok();
+        let meta = |key: &str| settings.as_ref().and_then(|d| d.get("meta", key));
+        above.push(real);
+        // An unreadable folder stays visible, but empty.
+        let items = self.folder(&path, above).unwrap_or_default();
+        above.pop();
+        Some(Folder {
+            name: meta("name").map(str::to_string).unwrap_or(file_name),
+            seq: meta("seq")
+                .and_then(|s| s.parse().ok())
+                .filter(|seq| *seq > 0),
+            items,
+            path,
+        })
+    }
+}
+
+/// Bruno's order of folders: by name, then each one with a `seq` is put at
+/// that position.
+fn ordered(mut folders: Vec<Folder>) -> Vec<Folder> {
+    folders.sort_by_cached_key(|f| f.name.to_lowercase());
+    let (mut placed, mut sorted): (Vec<Folder>, Vec<Folder>) =
+        folders.into_iter().partition(|f| f.seq.is_some());
+    placed.sort_by_key(|f| f.seq);
+    for folder in placed {
+        let seq = folder.seq.unwrap_or(1);
+        let mut at = (seq as usize - 1).min(sorted.len());
+        while sorted.get(at).is_some_and(|f| f.seq == Some(seq)) {
+            at += 1;
+        }
+        sorted.insert(at, folder);
+    }
+    sorted
 }
 
 /// A collection may hold YAML that is not a request, such as a CI file. A
@@ -303,18 +397,6 @@ fn is_request_file(path: &Path) -> bool {
     match read_document(path) {
         Ok(doc) => doc.block("meta").is_some(),
         Err(_) => true,
-    }
-}
-
-fn read_subfolder(path: PathBuf, file_name: String, depth: usize, format: Format) -> Folder {
-    let settings = read_document(&path.join(format.folder_file())).ok();
-    let meta = |key: &str| settings.as_ref().and_then(|d| d.get("meta", key));
-    Folder {
-        name: meta("name").map(str::to_string).unwrap_or(file_name),
-        seq: meta("seq").and_then(|s| s.parse().ok()),
-        // An unreadable folder stays visible, but empty.
-        items: read_folder(&path, depth, format).unwrap_or_default(),
-        path,
     }
 }
 

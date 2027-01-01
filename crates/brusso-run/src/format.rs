@@ -12,7 +12,10 @@ pub enum Format {
 impl Format {
     /// The format of the collection in `root`.
     pub fn of_collection(root: &Path) -> Self {
-        if root.join("opencollection.yml").is_file() {
+        // A workspace's global environments are YAML too.
+        if root.join("opencollection.yml").is_file()
+            || (root.join("workspace.yml").is_file() && !root.join("bruno.json").is_file())
+        {
             Format::Yml
         } else {
             Format::Bru

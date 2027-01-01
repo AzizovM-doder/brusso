@@ -166,6 +166,8 @@ pub struct RequestPanel {
     session: Entity<Session>,
     kind: FileKind,
     path: PathBuf,
+    /// The folder of the collection the file is part of.
+    owner: Option<PathBuf>,
     doc: Document,
     original: Document,
     /// The text of the file as last read or written.
@@ -337,7 +339,13 @@ impl RequestPanel {
     ) -> Self {
         let mut subs = Vec::new();
         let subs = &mut subs;
-        let collection = session.read(cx).root.clone();
+        let owner = path
+            .ancestors()
+            .skip(1)
+            .find(|folder| brusso_run::discover::is_collection(folder))
+            .map(Path::to_path_buf)
+            .or_else(|| session.read(cx).root.clone());
+        let collection = owner.clone();
         let text = |block: &str| doc.text_block(block).unwrap_or_default().to_string();
 
         let websocket = brusso_run::protocols::is_websocket(&doc);
@@ -614,6 +622,7 @@ impl RequestPanel {
             session,
             kind,
             path,
+            owner,
             original: doc.clone(),
             doc,
             source,
@@ -1308,7 +1317,7 @@ impl RequestPanel {
                 .response
                 .as_ref()
                 .map(|r| r.elapsed.as_millis() as u64),
-            collection: self.session.read(cx).root.clone().unwrap_or_default(),
+            collection: self.owner.clone().unwrap_or_default(),
             request: self.path.clone(),
         };
         self.session.update(cx, |session, _| {

@@ -68,6 +68,19 @@ cargo build --release -p brusso-ui
 
 **Collection**
 
+- Sidebar чанд collection-ро дар як вақт нишон медиҳад; folder-ҳо пӯшида
+  оғоз мешаванд ва ҳолати кушода нигоҳ дошта мешавад.
+- **Open collection**: папкаи collection, workspace (`workspace.yml`) ё папкае,
+  ки дар дохилаш collection-ҳо ҳастанд (то 6 сатҳ).
+- Бори аввал (ва аз **+** → **Open what Bruno has**) collection ва
+  workspace-ҳое, ки Bruno кушодааст, аз `preferences.json`-и он гирифта
+  мешаванд. Brusso дар он чизе наменависад.
+- Environment-ҳои global-и workspace (`environments/*.yml`) дар менюи
+  environment ҳамчун **Global environment** ҳастанд. Қимати secret-ҳоро Bruno
+  рамзгузорӣ мекунад, онҳоро дар Brusso як бор аз нав ворид кунед.
+- Мисли Bruno танҳо `.git`, `node_modules`, `environments`-и решавӣ ва рӯйхати
+  `ignore` пинҳон мешаванд; symlink-ҳо пайгирӣ мешаванд.
+- Вақте тиреза боз фаъол мешавад, дарахт аз диск аз нав хонда мешавад.
 - Ҳарду формат: `.bru` (`bruno.json`) ва YAML-и OpenCollection
   (`opencollection.yml`). Collection-и нав бо YAML сохта мешавад, мисли Bruno.
 - Танзимоти collection ва folder: headers, auth, vars, script, tests; ном ва
@@ -381,6 +394,8 @@ brusso run users -r --bail --reporter-html report.html
   кушода мешавад, ва callback URL бояд `http://localhost:PORT/...` бошад.
 - Secret variable-ҳо дар `~/.config/brusso/secrets.json` **бе рамзгузорӣ**
   (permission 0600) нигоҳ дошта мешаванд.
+- Тартиб додани sidebar бо drag-and-drop ва tab-и global search дар чанд
+  collection нест (`Ctrl+K` танҳо дар collection-и ҷорӣ меҷӯяд).
 - Намуди UI ба Bruno танҳо наздик аст: ранг ва тарҳ аз код ё файлҳои Bruno
   гирифта нашудаанд.
 

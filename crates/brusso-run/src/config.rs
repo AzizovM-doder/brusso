@@ -1,7 +1,7 @@
 //! The user's settings and the values of secret variables, kept outside the
 //! collections.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -49,6 +49,14 @@ pub struct Settings {
     pub ca_file: String,
     /// Collections opened before, newest first.
     pub recent: Vec<PathBuf>,
+    /// The collections in the sidebar, in its order.
+    pub open: Vec<PathBuf>,
+    /// Workspaces whose global environments are used.
+    pub workspaces: Vec<PathBuf>,
+    /// Folders and collections that are unfolded in the sidebar.
+    pub expanded: BTreeSet<PathBuf>,
+    /// Whether what Bruno has open was already taken over.
+    pub bruno_imported: bool,
     /// The environment last chosen in each collection.
     pub environments: BTreeMap<PathBuf, String>,
     /// The chosen global environment.
@@ -72,6 +80,10 @@ impl Default for Settings {
             zoom: 100,
             ca_file: String::new(),
             recent: Vec::new(),
+            open: Vec::new(),
+            workspaces: Vec::new(),
+            expanded: BTreeSet::new(),
+            bruno_imported: false,
             environments: BTreeMap::new(),
             global_environment: None,
             secret_files: BTreeMap::new(),
@@ -107,6 +119,13 @@ impl Settings {
 pub struct GlobalEnvironment {
     pub name: String,
     pub variables: Vec<GlobalVariable>,
+    /// Set for one read from a workspace: the workspace and the name of the
+    /// file, which is where changes go instead of Brusso's own settings.
+    #[serde(skip)]
+    pub file: Option<(PathBuf, String)>,
+    /// Secret values of a workspace environment.
+    #[serde(skip)]
+    pub secrets: Vec<GlobalVariable>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

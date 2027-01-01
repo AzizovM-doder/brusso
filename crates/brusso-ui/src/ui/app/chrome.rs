@@ -18,7 +18,11 @@ impl BrussoApp {
             .collection
             .as_ref()
             .map_or("No collection".to_string(), |c| c.name.clone());
-        let recent = self.session.read(cx).settings.recent.clone();
+        let open: Vec<_> = self
+            .collections
+            .iter()
+            .map(|c| (c.name.clone(), c.root.clone()))
+            .collect();
         let current = self.root();
         let switcher = {
             let view = view.clone();
@@ -28,11 +32,11 @@ impl BrussoApp {
                 .dropdown_caret(true)
                 .label(name)
                 .dropdown_menu(move |mut menu, _, _| {
-                    for path in &recent {
+                    for (name, path) in &open {
                         let this = view.clone();
                         let folder = path.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(path.display().to_string())
+                            PopupMenuItem::new(format!("{name}  —  {}", path.display()))
                                 .checked(current.as_ref() == Some(path))
                                 .on_click(move |_, _, cx| {
                                     this.update(cx, |this, cx| {

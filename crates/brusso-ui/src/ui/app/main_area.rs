@@ -36,12 +36,15 @@ impl BrussoApp {
             .iter()
             .flat_map(|c| c.environments.iter().map(|e| e.name.clone()))
             .collect();
-        let label = selected
+        let mut label = selected
             .clone()
             .unwrap_or_else(|| "No Environment".to_string());
         let session = self.session.read(cx);
         let globals: Vec<String> = session.globals.iter().map(|g| g.name.clone()).collect();
         let global = session.global().map(|g| g.name.clone());
+        if let Some(global) = &global {
+            label = format!("{label} · {global}");
+        }
         Button::new("environment")
             .outline()
             .small()

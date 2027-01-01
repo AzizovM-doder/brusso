@@ -43,6 +43,13 @@ impl ReportOptions {
                 .cloned()
                 .chain(context.external.iter().flat_map(|s| s.values()))
                 .chain(dotenv)
+                .chain(
+                    context
+                        .global
+                        .iter()
+                        .filter(|(name, _)| context.global_secrets.contains(name))
+                        .cloned(),
+                )
                 .map(|(_, value)| value)
                 .collect(),
             ..ReportOptions::default()

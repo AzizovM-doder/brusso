@@ -88,6 +88,7 @@ impl BrussoApp {
                 ("Secret manager…", Command::Secrets),
                 ("New app", Command::NewApp),
                 ("Git…", Command::Git),
+                ("Close collection", Command::Close),
             ]
         } else if folder {
             &[
@@ -183,16 +184,19 @@ impl BrussoApp {
                 let active = active_file.as_ref() == Some(&row.path);
                 let panel = self.panels.get(&row.path).map(|p| p.read(cx));
                 let edited = panel.is_some_and(|p| p.is_edited());
-                let folder = matches!(row.kind, RowKind::Folder { .. });
+                let root = matches!(row.kind, RowKind::Collection { .. });
+                let folder = root || matches!(row.kind, RowKind::Folder { .. });
                 let lead = match &row.kind {
-                    RowKind::Folder { open } => div().w(px(14.)).text_color(muted).child(
-                        Icon::new(if *open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size_3p5(),
-                    ),
+                    RowKind::Collection { open } | RowKind::Folder { open } => {
+                        div().w(px(14.)).text_color(muted).child(
+                            Icon::new(if *open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .size_3p5(),
+                        )
+                    }
                     RowKind::Request { method, broken } => {
                         // An edited method shows before it is saved.
                         let method = panel.and_then(|p| p.method()).or(method.clone());
@@ -203,21 +207,22 @@ impl BrussoApp {
                 Some(
                     self.tree_line(
                         index,
-                        row.depth + 1,
+                        row.depth,
                         lead,
                         row.name.clone(),
                         active,
                         edited,
                         row.path.clone(),
                         folder,
-                        false,
+                        root,
                         cx,
                     )
+                    .when(root, |line| line.font_weight(gpui::FontWeight::MEDIUM))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.click_row(index, window, cx)),
                     )
                     .context_menu(move |menu, _, _| {
-                        Self::tree_menu(view.clone(), path.clone(), folder, false, menu)
+                        Self::tree_menu(view.clone(), path.clone(), folder, root, menu)
                     })
                     .into_any_element(),
                 )
@@ -244,7 +249,7 @@ impl BrussoApp {
                             .item(menu_item(&this, root, "New folder", Command::NewFolder))
                             .separator();
                     }
-                    let (new, open) = (this.clone(), this.clone());
+                    let (new, open, bruno) = (this.clone(), this.clone(), this.clone());
                     menu.item(PopupMenuItem::new("New collection…").on_click(
                         move |_, window, cx| {
                             new.update(cx, |this, cx| this.new_collection(window, cx))
@@ -253,6 +258,11 @@ impl BrussoApp {
                     .item(
                         PopupMenuItem::new("Open collection…").on_click(move |_, window, cx| {
                             open.update(cx, |this, cx| this.pick_folder(window, cx))
+                        }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Open what Bruno has").on_click(move |_, _, cx| {
+                            bruno.update(cx, |this, cx| this.import_bruno(cx))
                         }),
                     )
                 })
@@ -305,12 +315,7 @@ impl BrussoApp {
                         ))
                         .item(
                             PopupMenuItem::new("Expand all folders").on_click(move |_, _, cx| {
-                                expand.update(cx, |this, cx| {
-                                    this.collapsed.clear();
-                                    this.folded = false;
-                                    this.refresh_rows(cx);
-                                    cx.notify();
-                                })
+                                expand.update(cx, |this, cx| this.expand_all(cx))
                             }),
                         )
                 })
@@ -330,7 +335,7 @@ impl BrussoApp {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Collections"),
             )
-            .when(self.collection.is_some(), |header| {
+            .when(!self.collections.is_empty(), |header| {
                 header.child(
                     Button::new("search-toggle")
                         .ghost()
@@ -345,41 +350,7 @@ impl BrussoApp {
             .child(add)
             .child(more);
 
-        let collection = self.collection.as_ref().map(|collection| {
-            let root = collection.root.clone();
-            let folded = self.folded;
-            let lead = div().w(px(14.)).text_color(muted).child(
-                Icon::new(if folded {
-                    IconName::ChevronRight
-                } else {
-                    IconName::ChevronDown
-                })
-                .size_3p5(),
-            );
-            let (view, path) = (this.clone(), root.clone());
-            self.tree_line(
-                usize::MAX,
-                0,
-                lead,
-                collection.name.clone(),
-                false,
-                false,
-                root,
-                true,
-                true,
-                cx,
-            )
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.folded = !this.folded;
-                cx.notify();
-            }))
-            .context_menu(move |menu, _, _| {
-                Self::tree_menu(view.clone(), path.clone(), true, true, menu)
-            })
-        });
-
-        let count = if self.folded { 0 } else { self.rows.len() };
+        let count = self.rows.len();
         v_flex()
             .size_full()
             .bg(cx.theme().sidebar)
@@ -392,12 +363,12 @@ impl BrussoApp {
                         .child(Input::new(&self.search).small().cleanable(true)),
                 )
             })
-            .children(collection)
             .child(
                 uniform_list("tree", count, move |range, _, cx| {
                     this.update(cx, |this, cx| this.tree_rows(range, cx))
                 })
-                .flex_1(),
+                .flex_1()
+                .min_h_0(),
             )
     }
 }

@@ -286,6 +286,13 @@ pub(crate) fn manifest(text: &str) -> Manifest {
             .and_then(Value::as_str)
             == Some("sequential"),
         default_environment: string(bruno.and_then(|b| b.get("defaultEnvironment"))),
+        ignore: bruno
+            .and_then(|b| b.get("ignore"))
+            .and_then(Value::as_sequence)
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
     }
 }
 

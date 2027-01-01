@@ -33,7 +33,9 @@ use super::{
     SelectTab, SendRequest, ToggleOrientation, ToggleSidebar, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::collection::{self, Collection, Row, RowKind};
-use brusso_run::edit;
+use brusso_run::{discover, edit};
+
+const SAVE_ENVIRONMENT_FIRST: &str = "Save the environment before changing collections.";
 
 /// What one tab shows.
 #[derive(Clone, PartialEq, Eq)]
@@ -47,8 +49,10 @@ enum TabKey {
 }
 
 /// Something chosen from a menu of the tree.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Command {
+    /// Takes a collection out of the sidebar.
+    Close,
     NewRequest,
     NewFolder,
     Settings,
@@ -67,7 +71,10 @@ enum Command {
 
 pub struct BrussoApp {
     session: Entity<Session>,
+    /// The collection of the active tab, which requests run in.
     collection: Option<Collection>,
+    /// Every collection in the sidebar, in its order.
+    collections: Vec<Collection>,
     collapsed: HashSet<PathBuf>,
     rows: Vec<Row>,
     search: Entity<InputState>,
@@ -83,8 +90,6 @@ pub struct BrussoApp {
     mocks: HashMap<PathBuf, Entity<mock::MockView>>,
     message: Option<String>,
     search_open: bool,
-    /// The collection's own row in the tree is folded.
-    folded: bool,
     /// Files whose tabs were closed, newest last.
     closed: Vec<(PathBuf, FileKind)>,
     _subscriptions: Vec<Subscription>,
@@ -281,18 +286,27 @@ impl BrussoApp {
     pub fn new(folder: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = cx.new(|_| Session::new());
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-        let subscriptions = vec![cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.refresh_rows(cx);
-                cx.notify();
-            }
-        })];
+        let subscriptions = vec![
+            cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.refresh_rows(cx);
+                    cx.notify();
+                }
+            }),
+            // Files may have changed in another program meanwhile.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.reread(cx);
+                }
+            }),
+        ];
         let settings = session.read(cx).settings.clone();
         theme::apply(settings.dark, settings.zoom, cx);
         let message = session.read(cx).client_error.clone();
         let mut this = BrussoApp {
             session,
             collection: None,
+            collections: Vec::new(),
             collapsed: HashSet::new(),
             rows: Vec::new(),
             search,
@@ -305,20 +319,25 @@ impl BrussoApp {
             mocks: HashMap::new(),
             message,
             search_open: false,
-            folded: false,
             closed: Vec::new(),
             _subscriptions: subscriptions,
         };
-        // Without an argument the last collection comes back.
-        let folder = folder.or_else(|| settings.recent.first().filter(|p| p.is_dir()).cloned());
-        if let Some(folder) = folder {
-            this.open_collection(folder, cx);
-        }
+        this.restore(folder, cx);
         this
     }
 
     fn root(&self) -> Option<PathBuf> {
         self.collection.as_ref().map(|c| c.root.clone())
+    }
+
+    /// The collection that holds `path`.
+    fn root_of(&self, path: &Path) -> Option<PathBuf> {
+        self.collections
+            .iter()
+            .map(|c| &c.root)
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.as_os_str().len())
+            .cloned()
     }
 
     fn unsaved(&self, cx: &App) -> Vec<Entity<RequestPanel>> {
@@ -405,63 +424,327 @@ impl BrussoApp {
         }
     }
 
-    fn open_collection(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        if !self.unsaved_names(cx).is_empty() {
-            self.message = Some("Save or close the edited tabs before switching.".to_string());
-            cx.notify();
-            return;
+    /// Brings back the sidebar of last time. The first time, what Bruno has
+    /// open is taken over as well.
+    fn restore(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        let settings = self.session.read(cx).settings.clone();
+        let bruno = discover::bruno(&discover::bruno_folders());
+        self.session.update(cx, |session, _| {
+            session.bruno_default = bruno.default_workspace.clone();
+        });
+        let mut saved = settings.open.clone();
+        // Settings of before the sidebar held more than one collection.
+        if saved.is_empty() {
+            saved.extend(settings.recent.first().cloned());
         }
-        match Collection::open(&folder) {
-            Err(error) => {
-                self.message = Some(format!("Cannot open {}: {error}", folder.display()));
-            }
-            Ok(collection) => {
-                let preferred = collection::manifest(&collection.root).default_environment;
-                self.session.update(cx, |session, _| {
-                    session.root = Some(collection.root.clone());
-                    session.collection_name = collection.name.clone();
-                    let chosen = session
-                        .settings
-                        .environments
-                        .get(&collection.root)
-                        .cloned()
-                        .or(preferred);
-                    session.choose_environment(&collection.environments, chosen.as_deref(), false);
-                    session.state.clear();
-                    session.settings.remember(&collection.root);
-                    let _ = session.store.save_settings(&session.settings);
-                });
-                self.collection = Some(collection);
-                self.panels.clear();
-                self.tabs.clear();
-                self.active = None;
-                self.environments = None;
-                self.runner = None;
-                self.collapsed.clear();
-                self.folded = false;
-                self.closed.clear();
-                self.message = None;
-                self.refresh_rows(cx);
+        for folder in saved {
+            if folder.is_dir() {
+                self.add_folder(&folder, cx);
             }
         }
+        if !settings.bruno_imported {
+            self.add_bruno(bruno.found, cx);
+        }
+        let last = settings
+            .recent
+            .first()
+            .filter(|root| self.collections.iter().any(|c| &c.root == *root))
+            .cloned()
+            .or_else(|| self.collections.first().map(|c| c.root.clone()));
+        match folder {
+            Some(folder) => self.open_collection(folder, cx),
+            None => {
+                if let Some(root) = last {
+                    self.activate(&root, cx);
+                    if settings.expanded.is_empty() {
+                        self.set_open(root, true, cx);
+                    }
+                }
+            }
+        }
+        self.refresh_rows(cx);
+    }
+
+    fn add_bruno(&mut self, found: discover::Found, cx: &mut Context<Self>) -> usize {
+        if found.collections.is_empty() && found.workspaces.is_empty() {
+            return 0;
+        }
+        self.remember_workspaces(&found.workspaces, cx);
+        self.session.update(cx, |session, _| {
+            session.settings.bruno_imported = true;
+            let _ = session.store.save_settings(&session.settings);
+        });
+        found
+            .collections
+            .iter()
+            .filter(|root| self.add_collection(root, cx).is_ok())
+            .count()
+    }
+
+    fn import_bruno(&mut self, cx: &mut Context<Self>) {
+        let found = discover::bruno(&discover::bruno_folders()).found;
+        let count = self.add_bruno(found, cx);
+        if self.collection.is_none() {
+            if let Some(root) = self.collections.first().map(|c| c.root.clone()) {
+                self.activate(&root, cx);
+            }
+        }
+        self.message = Some(match count {
+            0 => "Found no collection that Bruno has open.".to_string(),
+            n => format!("{n} collections of Bruno are in the sidebar."),
+        });
+        self.refresh_rows(cx);
         cx.notify();
     }
 
-    /// Reads the tree and the environments again.
+    fn remember_workspaces(&mut self, workspaces: &[PathBuf], cx: &mut Context<Self>) {
+        self.session.update(cx, |session, _| {
+            for workspace in workspaces {
+                if !session.settings.workspaces.contains(workspace) {
+                    session.settings.workspaces.push(workspace.clone());
+                }
+            }
+            let _ = session.store.save_settings(&session.settings);
+        });
+    }
+
+    /// Adds the collections of `folder` and returns their folders.
+    fn add_folder(&mut self, folder: &Path, cx: &mut Context<Self>) -> Vec<PathBuf> {
+        let mut found = discover::find(folder);
+        self.remember_workspaces(&found.workspaces, cx);
+        // A folder of request files with nothing that says what it is.
+        let has_requests = std::fs::read_dir(folder).is_ok_and(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .any(|e| e.path().extension().is_some_and(|x| x == "bru"))
+        });
+        if found.collections.is_empty() && found.workspaces.is_empty() && has_requests {
+            found.collections.extend(folder.canonicalize().ok());
+        }
+        let mut added = Vec::new();
+        for root in found.collections {
+            match self.add_collection(&root, cx) {
+                Ok(()) => added.push(root),
+                Err(error) => {
+                    self.message = Some(format!("Cannot open {}: {error}", root.display()));
+                }
+            }
+        }
+        added
+    }
+
+    /// Puts the collection in `root` in the sidebar, or reads it again.
+    fn add_collection(&mut self, root: &Path, cx: &mut Context<Self>) -> std::io::Result<()> {
+        let collection = Collection::open(root)?;
+        if let Some(found) = self
+            .collections
+            .iter_mut()
+            .find(|c| c.root == collection.root)
+        {
+            *found = collection;
+            return Ok(());
+        }
+        // Folded, as Bruno starts, except for what was left unfolded.
+        let expanded = self.session.read(cx).settings.expanded.clone();
+        let folders = collection
+            .rows(&HashSet::new())
+            .into_iter()
+            .filter(|row| matches!(row.kind, RowKind::Folder { .. }))
+            .map(|row| row.path);
+        self.collapsed.extend(
+            folders
+                .chain([collection.root.clone()])
+                .filter(|path| !expanded.contains(path)),
+        );
+        self.session.update(cx, |session, _| {
+            if !session.settings.open.contains(&collection.root) {
+                session.settings.open.push(collection.root.clone());
+                let _ = session.store.save_settings(&session.settings);
+            }
+        });
+        self.collections.push(collection);
+        Ok(())
+    }
+
+    /// Makes the collection in `root` the current one. `false` if it may not
+    /// be left now.
+    fn activate(&mut self, root: &Path, cx: &mut Context<Self>) -> bool {
+        if self.root().as_deref() == Some(root) {
+            return true;
+        }
+        let Some(collection) = self.collections.iter().find(|c| c.root == root).cloned() else {
+            return false;
+        };
+        if self
+            .environments
+            .as_ref()
+            .is_some_and(|e| e.read(cx).is_edited())
+        {
+            self.message = Some(SAVE_ENVIRONMENT_FIRST.to_string());
+            cx.notify();
+            return false;
+        }
+        // These belong to the collection they were opened in.
+        self.tabs
+            .retain(|t| !matches!(t, TabKey::Environments | TabKey::Runner));
+        if matches!(self.active, Some(TabKey::Environments | TabKey::Runner)) {
+            self.active = None;
+        }
+        self.environments = None;
+        self.runner = None;
+        if self.message.as_deref() == Some(SAVE_ENVIRONMENT_FIRST) {
+            self.message = None;
+        }
+        // The tab on screen must be of this collection: a request is sent
+        // with the current collection's environment.
+        if let Some(TabKey::File(path) | TabKey::App(path)) = &self.active {
+            if self.root_of(path).as_deref() != Some(root) {
+                self.active = self
+                    .tabs
+                    .iter()
+                    .rev()
+                    .find(|tab| {
+                        matches!(tab, TabKey::File(p) | TabKey::App(p)
+                            if self.root_of(p).as_deref() == Some(root))
+                    })
+                    .cloned();
+            }
+        }
+        self.session.update(cx, |session, cx| {
+            session.activate(&collection);
+            session.settings.remember(&collection.root);
+            let _ = session.store.save_settings(&session.settings);
+            cx.notify();
+        });
+        self.collection = Some(collection);
+        cx.notify();
+        true
+    }
+
+    /// Opens a folder: a collection, a workspace or a folder that holds
+    /// collections.
+    fn open_collection(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        self.message = None;
+        let added = self.add_folder(&folder, cx);
+        match added.first() {
+            Some(first) => {
+                // Unfolded, so that what was opened can be seen.
+                self.set_open(first.clone(), true, cx);
+                self.activate(first, cx);
+            }
+            None => {
+                if self.message.is_none() {
+                    self.message = Some(format!("No collection in {}.", folder.display()));
+                }
+            }
+        }
+        self.refresh_rows(cx);
+        cx.notify();
+    }
+
+    /// Takes the collection out of the sidebar. Its files stay.
+    fn close_collection(&mut self, root: &Path, cx: &mut Context<Self>) {
+        let editing = self.root().as_deref() == Some(root)
+            && self
+                .environments
+                .as_ref()
+                .is_some_and(|e| e.read(cx).is_edited());
+        if editing || self.edited_under(root, cx) {
+            self.message = Some("Save or close the edited tabs first.".to_string());
+            cx.notify();
+            return;
+        }
+        let current = self.root().as_deref() == Some(root);
+        if current {
+            self.environments = None;
+            self.runner = None;
+            self.tabs
+                .retain(|t| !matches!(t, TabKey::Environments | TabKey::Runner));
+            self.collection = None;
+        }
+        self.collections.retain(|c| c.root != root);
+        self.mocks.remove(root);
+        self.close_under(root, cx);
+        self.closed.retain(|(path, _)| !path.starts_with(root));
+        self.session.update(cx, |session, _| {
+            session.settings.open.retain(|p| p != root);
+            session.settings.recent.retain(|p| p != root);
+            let _ = session.store.save_settings(&session.settings);
+        });
+        if current {
+            let next = match &self.active {
+                Some(TabKey::File(path) | TabKey::App(path)) => self.root_of(path),
+                _ => None,
+            }
+            .or_else(|| self.collections.first().map(|c| c.root.clone()));
+            match next {
+                Some(next) => {
+                    self.activate(&next, cx);
+                }
+                None => {
+                    self.active = None;
+                    self.session.update(cx, |session, cx| {
+                        session.deactivate();
+                        cx.notify();
+                    });
+                }
+            }
+        }
+        self.refresh_rows(cx);
+        cx.notify();
+    }
+
+    /// Unfolds or folds a folder or a collection, and remembers it.
+    fn set_open(&mut self, path: PathBuf, open: bool, cx: &mut Context<Self>) {
+        if open {
+            self.collapsed.remove(&path);
+        } else {
+            self.collapsed.insert(path.clone());
+        }
+        self.session.update(cx, |session, _| {
+            if open {
+                session.settings.expanded.insert(path);
+            } else {
+                session.settings.expanded.remove(&path);
+            }
+            let _ = session.store.save_settings(&session.settings);
+        });
+    }
+
+    /// Reads the tree and the environments of the current collection again.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root() else { return };
         match Collection::open(&root) {
             Ok(collection) => {
                 self.session.update(cx, |session, _| {
                     let current = session.env_name.clone();
+                    session.load_globals();
                     session.choose_environment(&collection.environments, current.as_deref(), false);
                 });
+                if let Some(found) = self.collections.iter_mut().find(|c| c.root == root) {
+                    *found = collection.clone();
+                }
                 self.collection = Some(collection);
                 self.refresh_rows(cx);
             }
             Err(error) => self.message = Some(error.to_string()),
         }
         cx.notify();
+    }
+
+    /// Reads every collection again, after work in another program.
+    fn reread(&mut self, cx: &mut Context<Self>) {
+        for collection in &mut self.collections {
+            if let Ok(read) = Collection::open(&collection.root) {
+                *collection = read;
+            }
+        }
+        if self.collection.is_some() {
+            self.refresh(cx);
+        } else {
+            self.refresh_rows(cx);
+            cx.notify();
+        }
     }
 
     /// A pull or a branch switch rewrote files: reads the tree again, and
@@ -597,15 +880,10 @@ impl BrussoApp {
     fn ported(&mut self, done: port::Done, _: &mut Window, cx: &mut Context<Self>) {
         match done {
             port::Done::Collection(folder, note) => {
-                self.open_collection(folder.clone(), cx);
-                let opened = self.root() == folder.canonicalize().ok();
-                self.message = match (opened, note) {
-                    (true, note) => note,
-                    (false, _) => Some(format!(
-                        "Imported into {}. Save your tabs, then open it.",
-                        folder.display()
-                    )),
-                };
+                self.open_collection(folder, cx);
+                if note.is_some() {
+                    self.message = note;
+                }
             }
             port::Done::Note(note) => {
                 self.refresh(cx);
@@ -638,44 +916,87 @@ impl BrussoApp {
     }
 
     fn collapse_all(&mut self, cx: &mut Context<Self>) {
-        let Some(collection) = &self.collection else {
-            return;
-        };
-        self.collapsed = collection
-            .rows(&HashSet::new())
-            .into_iter()
+        let folders: Vec<PathBuf> = self
+            .collections
+            .iter()
+            .flat_map(|c| c.rows(&HashSet::new()))
             .filter(|row| matches!(row.kind, RowKind::Folder { .. }))
             .map(|row| row.path)
             .collect();
+        self.collapsed.extend(folders);
+        self.collapsed
+            .extend(self.collections.iter().map(|c| c.root.clone()));
+        self.session.update(cx, |session, _| {
+            session.settings.expanded.clear();
+            let _ = session.store.save_settings(&session.settings);
+        });
         self.refresh_rows(cx);
         cx.notify();
     }
 
-    fn refresh_rows(&mut self, cx: &App) {
-        let query = self.search.read(cx).value().trim().to_lowercase();
-        let Some(collection) = &self.collection else {
-            self.rows.clear();
-            return;
-        };
-        if query.is_empty() {
-            self.rows = collection.rows(&self.collapsed);
-            return;
-        }
-        // Matching requests with the folders that lead to them.
-        let all = collection.rows(&HashSet::new());
-        let matches: Vec<PathBuf> = all
+    fn expand_all(&mut self, cx: &mut Context<Self>) {
+        self.collapsed.clear();
+        let folders: Vec<PathBuf> = self
+            .collections
             .iter()
-            .filter(|row| row.name.to_lowercase().contains(&query))
-            .map(|row| row.path.clone())
-            .collect();
-        self.rows = all
-            .into_iter()
-            .filter(|row| {
-                matches
-                    .iter()
-                    .any(|m| m.starts_with(&row.path) || row.path.starts_with(m))
+            .flat_map(|c| {
+                c.rows(&HashSet::new())
+                    .into_iter()
+                    .filter(|row| matches!(row.kind, RowKind::Folder { .. }))
+                    .map(|row| row.path)
+                    .chain([c.root.clone()])
             })
             .collect();
+        self.session.update(cx, |session, _| {
+            session.settings.expanded.extend(folders);
+            let _ = session.store.save_settings(&session.settings);
+        });
+        self.refresh_rows(cx);
+        cx.notify();
+    }
+
+    /// The lines of the sidebar: each collection with its tree below it.
+    fn refresh_rows(&mut self, cx: &App) {
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        self.rows.clear();
+        for collection in &self.collections {
+            let open = !query.is_empty() || !self.collapsed.contains(&collection.root);
+            let inside: Vec<Row> = if !query.is_empty() {
+                // Matching requests with the folders that lead to them.
+                let all = collection.rows(&HashSet::new());
+                let matches: Vec<PathBuf> = all
+                    .iter()
+                    .filter(|row| row.name.to_lowercase().contains(&query))
+                    .map(|row| row.path.clone())
+                    .collect();
+                let found: Vec<Row> = all
+                    .into_iter()
+                    .filter(|row| {
+                        matches
+                            .iter()
+                            .any(|m| m.starts_with(&row.path) || row.path.starts_with(m))
+                    })
+                    .collect();
+                if found.is_empty() {
+                    continue;
+                }
+                found
+            } else if open {
+                collection.rows(&self.collapsed)
+            } else {
+                Vec::new()
+            };
+            self.rows.push(Row {
+                depth: 0,
+                name: collection.name.clone(),
+                path: collection.root.clone(),
+                kind: RowKind::Collection { open },
+            });
+            self.rows.extend(inside.into_iter().map(|mut row| {
+                row.depth += 1;
+                row
+            }));
+        }
     }
 
     fn click_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -683,12 +1004,11 @@ impl BrussoApp {
             return;
         };
         match row.kind {
-            RowKind::Folder { open } => {
-                if open {
-                    self.collapsed.insert(row.path);
-                } else {
-                    self.collapsed.remove(&row.path);
+            RowKind::Collection { open } | RowKind::Folder { open } => {
+                if matches!(row.kind, RowKind::Collection { .. }) {
+                    self.activate(&row.path, cx);
                 }
+                self.set_open(row.path, !open, cx);
                 self.refresh_rows(cx);
                 cx.notify();
             }
@@ -728,6 +1048,13 @@ impl BrussoApp {
     }
 
     fn show(&mut self, tab: TabKey, cx: &mut Context<Self>) {
+        if let TabKey::File(path) | TabKey::App(path) = &tab {
+            if let Some(root) = self.root_of(path) {
+                if !self.activate(&root, cx) {
+                    return;
+                }
+            }
+        }
         if !self.tabs.contains(&tab) {
             self.tabs.push(tab.clone());
         }
@@ -742,6 +1069,11 @@ impl BrussoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(root) = self.root_of(&path) {
+            if !self.activate(&root, cx) {
+                return;
+            }
+        }
         if kind == FileKind::Request
             && brusso_run::apps::read(&path).is_ok_and(|app| app.standalone)
         {
@@ -841,6 +1173,14 @@ impl BrussoApp {
                 .tabs
                 .get(at.min(self.tabs.len().saturating_sub(1)))
                 .cloned();
+            // The tab that takes its place may be of another collection.
+            if let Some(TabKey::File(path) | TabKey::App(path)) = &self.active {
+                if let Some(root) = self.root_of(path) {
+                    if !self.activate(&root, cx) {
+                        self.active = None;
+                    }
+                }
+            }
         }
         cx.notify();
     }
@@ -916,6 +1256,14 @@ impl BrussoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if command == Command::Close {
+            return self.close_collection(&path, cx);
+        }
+        if let Some(root) = self.root_of(&path) {
+            if !self.activate(&root, cx) {
+                return;
+            }
+        }
         let Some(root) = self.root() else { return };
         let this = cx.entity();
         match command {
@@ -996,6 +1344,7 @@ impl BrussoApp {
                 });
                 git::open(root, changed, window, cx)
             }
+            Command::Close => {}
             Command::Run => {
                 if path.is_dir() {
                     let folder = (path != root).then_some(path);
@@ -1084,8 +1433,7 @@ impl BrussoApp {
         let this = cx.entity();
         new_request::open(folder.clone(), window, cx, move |file, note, window, cx| {
             this.update(cx, |this, cx| {
-                this.collapsed.remove(&folder);
-                this.folded = false;
+                this.set_open(folder.clone(), true, cx);
                 this.report(Ok(()), cx);
                 this.open_file(file, FileKind::Request, window, cx);
                 if note.is_some() {
@@ -1153,7 +1501,7 @@ impl BrussoApp {
         let view = cx.entity();
         std::rc::Rc::new(move |collection, path, window, cx| {
             view.update(cx, |this, cx| {
-                if this.root().as_deref() != Some(collection.as_path()) {
+                if !this.collections.iter().any(|c| c.root == collection) {
                     this.open_collection(collection, cx);
                 }
                 if path.is_file() {

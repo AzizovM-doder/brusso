@@ -35,6 +35,8 @@ pub struct EnvEditor {
     selected: Option<String>,
     /// Editing the global environments instead of the collection's.
     global: bool,
+    /// The selected global environment is a file of the workspace.
+    shared: bool,
     /// The environment the selected one inherits from.
     parent: Option<String>,
     variables: Entity<RowsEditor>,
@@ -64,6 +66,7 @@ impl EnvEditor {
             names: Vec::new(),
             selected: None,
             global: false,
+            shared: false,
             parent: None,
             variables,
             secrets,
@@ -91,16 +94,24 @@ impl EnvEditor {
                 .or_else(|| session.globals.first());
             self.selected = found.map(|g| g.name.clone());
             self.parent = None;
-            let variables = found
-                .into_iter()
-                .flat_map(|g| &g.variables)
-                .map(|v| KeyValue {
-                    name: v.name.clone(),
-                    value: v.value.clone(),
-                    enabled: v.enabled,
-                })
-                .collect();
-            (variables, Vec::new())
+            let row = |v: &GlobalVariable| KeyValue {
+                name: v.name.clone(),
+                value: v.value.clone(),
+                enabled: v.enabled,
+            };
+            self.shared = found.is_some_and(|g| g.file.is_some());
+            (
+                found
+                    .into_iter()
+                    .flat_map(|g| &g.variables)
+                    .map(row)
+                    .collect(),
+                found
+                    .into_iter()
+                    .flat_map(|g| &g.secrets)
+                    .map(row)
+                    .collect(),
+            )
         } else {
             let environments = session
                 .root
@@ -145,7 +156,15 @@ impl EnvEditor {
     fn store_globals(&mut self, cx: &mut Context<Self>) -> bool {
         let stored = self.session.update(cx, |session, cx| {
             cx.notify();
-            session.store.save_globals(&session.globals)
+            let own: Vec<GlobalEnvironment> = session
+                .globals
+                .iter()
+                .filter(|g| g.file.is_none())
+                .cloned()
+                .collect();
+            let stored = session.store.save_globals(&own);
+            session.load_globals();
+            stored
         });
         self.error = stored.err().map(|e| format!("Not saved: {e}"));
         cx.emit(Saved);
@@ -153,7 +172,69 @@ impl EnvEditor {
         self.error.is_none()
     }
 
+    /// The workspace and file of a global environment that has one.
+    fn global_file(&self, name: &str, cx: &Context<Self>) -> Option<(std::path::PathBuf, String)> {
+        let session = self.session.read(cx);
+        session
+            .globals
+            .iter()
+            .find(|g| g.name == name)?
+            .file
+            .clone()
+    }
+
+    /// Writes the variables and secret names to the environment's file, and
+    /// the secret values to Brusso's settings folder.
+    fn save_file(
+        &mut self,
+        root: std::path::PathBuf,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let variables = self.variables.read(cx).values(cx);
+        let secrets = self.secrets.read(cx).values(cx);
+        let parent = (!self.global).then(|| self.parent.clone());
+        let written =
+            edit::save_environment(&root, &name, &variables, &secrets).and_then(
+                |()| match &parent {
+                    Some(parent) => edit::set_environment_parent(&root, &name, parent.as_deref()),
+                    None => Ok(()),
+                },
+            );
+        if let Err(error) = written {
+            self.error = Some(format!("Not saved: {error}"));
+            cx.notify();
+            return false;
+        }
+        let values = secrets
+            .iter()
+            .filter(|s| !s.name.is_empty() && !s.value.is_empty())
+            .map(|s: &KeyValue| (s.name.clone(), s.value.clone()))
+            .collect();
+        let stored = self.session.update(cx, |session, cx| {
+            session
+                .secrets
+                .entry(root)
+                .or_default()
+                .insert(name, values);
+            let stored = session.store.save_secrets(&session.secrets);
+            session.load_globals();
+            cx.notify();
+            stored
+        });
+        self.error = stored
+            .err()
+            .map(|e| format!("Secret values not saved: {e}"));
+        self.edited = false;
+        cx.emit(Saved);
+        cx.notify();
+        true
+    }
+
     fn save_global(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        if let Some((root, file)) = self.global_file(name, cx) {
+            return self.save_file(root, file, cx);
+        }
         let variables: Vec<GlobalVariable> = self
             .variables
             .read(cx)
@@ -177,42 +258,16 @@ impl EnvEditor {
     }
 
     pub fn save(&mut self, cx: &mut Context<Self>) -> bool {
-        let (Some(name), Some(root)) = (self.selected.clone(), self.session.read(cx).root.clone())
-        else {
+        let Some(name) = self.selected.clone() else {
             return true;
         };
         if self.global {
             return self.save_global(&name, cx);
         }
-        let variables = self.variables.read(cx).values(cx);
-        let secrets = self.secrets.read(cx).values(cx);
-        let written = edit::save_environment(&root, &name, &variables, &secrets)
-            .and_then(|()| edit::set_environment_parent(&root, &name, self.parent.as_deref()));
-        if let Err(error) = written {
-            self.error = Some(format!("Not saved: {error}"));
-            cx.notify();
-            return false;
+        match self.session.read(cx).root.clone() {
+            Some(root) => self.save_file(root, name, cx),
+            None => true,
         }
-        let values = secrets
-            .iter()
-            .filter(|s| !s.name.is_empty() && !s.value.is_empty())
-            .map(|s: &KeyValue| (s.name.clone(), s.value.clone()))
-            .collect();
-        let stored = self.session.update(cx, |session, _| {
-            session
-                .secrets
-                .entry(root)
-                .or_default()
-                .insert(name, values);
-            session.store.save_secrets(&session.secrets)
-        });
-        self.error = stored
-            .err()
-            .map(|e| format!("Secret values not saved: {e}"));
-        self.edited = false;
-        cx.emit(Saved);
-        cx.notify();
-        true
     }
 
     fn create(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -226,6 +281,8 @@ impl EnvEditor {
                 session.globals.push(GlobalEnvironment {
                     name: name.clone(),
                     variables: Vec::new(),
+                    file: None,
+                    secrets: Vec::new(),
                 });
             });
             self.store_globals(cx);
@@ -257,6 +314,9 @@ impl EnvEditor {
     fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.global {
             let name = self.selected.clone().unwrap_or_default();
+            if let Some((root, file)) = self.global_file(&name, cx) {
+                return self.delete_file(root, file, window, cx);
+            }
             self.session.update(cx, |session, _| {
                 session.globals.retain(|g| g.name != name);
                 if session.settings.global_environment.as_ref() == Some(&name) {
@@ -271,6 +331,16 @@ impl EnvEditor {
         else {
             return;
         };
+        self.delete_file(root, name, window, cx);
+    }
+
+    fn delete_file(
+        &mut self,
+        root: std::path::PathBuf,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let removed = edit::environment_file(&root, &name).and_then(std::fs::remove_file);
         match removed {
             Ok(()) => {
@@ -279,6 +349,7 @@ impl EnvEditor {
                         values.remove(&name);
                         let _ = session.store.save_secrets(&session.secrets);
                     }
+                    session.load_globals();
                 });
                 self.load(None, window, cx);
                 cx.emit(Saved);
@@ -464,14 +535,14 @@ impl Render for EnvEditor {
                     .when(!self.global, |this| this.child(self.parent_menu(cx)))
                     .child(div().pt_2().text_color(muted).child("Variables"))
                     .child(self.variables.clone())
-                    .when(!self.global, |this| {
+                    .when(!self.global || self.shared, |this| {
                         this.child(div().pt_3().text_color(muted).child(
                             "Secrets (values stay on this computer, unencrypted, \
                              outside the collection)",
                         ))
                         .child(self.secrets.clone())
                     })
-                    .when(self.global, |this| {
+                    .when(self.global && !self.shared, |this| {
                         this.child(div().pt_3().text_color(muted).child(
                             "Global variables are seen by every collection and stay on \
                              this computer, unencrypted.",

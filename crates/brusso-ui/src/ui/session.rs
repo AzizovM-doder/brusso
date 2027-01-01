@@ -1,13 +1,14 @@
 //! What every view shares: the user's settings, the HTTP client, the open
 //! collection and the chosen environment.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use brusso_bru::Environment;
 use brusso_http::{Client, Cookies};
 use brusso_run::{
-    collection::{self, EnvironmentFile},
-    config::{self, GlobalEnvironment, HistoryEntry, Secrets, Settings, Store},
+    collection::{self, Collection, EnvironmentFile},
+    config::{self, GlobalEnvironment, GlobalVariable, HistoryEntry, Secrets, Settings, Store},
+    discover,
     secrets::Source,
 };
 
@@ -19,6 +20,14 @@ pub struct Session {
     /// Why there is no client.
     pub client_error: Option<String>,
     pub state: brusso_run::State,
+    /// What scripts set in the collections that are not the current one.
+    states: HashMap<PathBuf, brusso_run::State>,
+    /// The workspace of the current collection.
+    pub workspace: Option<PathBuf>,
+    /// The environments of that workspace, for what they inherit.
+    workspace_environments: Vec<EnvironmentFile>,
+    /// The workspace Bruno itself opens first.
+    pub bruno_default: Option<PathBuf>,
     pub root: Option<PathBuf>,
     pub collection_name: String,
     pub env_name: Option<String>,
@@ -45,6 +54,10 @@ impl Session {
             client: None,
             client_error: None,
             state: brusso_run::State::default(),
+            states: HashMap::new(),
+            workspace: None,
+            workspace_environments: Vec::new(),
+            bruno_default: None,
             root: None,
             collection_name: String::new(),
             env_name: None,
@@ -57,9 +70,123 @@ impl Session {
         };
         session.cookies = Arc::new(Cookies::from_json(&session.store.cookies()));
         session.history = session.store.history();
-        session.globals = session.store.globals();
+        session.load_globals();
         session.rebuild_client();
         session
+    }
+
+    /// Makes `collection` the one requests run in, with the environment
+    /// last chosen there, or its default one.
+    pub fn activate(&mut self, collection: &Collection) {
+        if let Some(old) = self.root.take() {
+            self.states.insert(old, self.state.clone());
+        }
+        let root = collection.root.clone();
+        self.state = self.states.remove(&root).unwrap_or_default();
+        self.root = Some(root.clone());
+        self.collection_name = collection.name.clone();
+        self.external = None;
+        self.workspace = discover::workspace_of(
+            &root,
+            &self.settings.workspaces,
+            self.bruno_default.as_deref(),
+        );
+        self.load_globals();
+        let chosen = self
+            .settings
+            .environments
+            .get(&root)
+            .cloned()
+            .or_else(|| collection::manifest(&root).default_environment);
+        self.choose_environment(&collection.environments, chosen.as_deref(), false);
+    }
+
+    /// No collection is open any more.
+    pub fn deactivate(&mut self) {
+        self.root = None;
+        self.workspace = None;
+        self.collection_name.clear();
+        self.external = None;
+        self.load_globals();
+        self.choose_environment(&[], None, false);
+    }
+
+    /// Brusso's own global environments, then the workspace's.
+    pub fn load_globals(&mut self) {
+        self.globals = self.store.globals();
+        self.workspace_environments = self
+            .workspace
+            .as_deref()
+            .map(collection::workspace_environments)
+            .unwrap_or_default();
+        let Some(workspace) = self.workspace.clone() else {
+            return;
+        };
+        let values = self.secrets.get(&workspace);
+        let variable = |v: &brusso_bru::KeyValue, value: String| GlobalVariable {
+            name: v.name.clone(),
+            value,
+            enabled: v.enabled,
+        };
+        for file in &self.workspace_environments {
+            let mut name = file.name.clone();
+            if self.globals.iter().any(|g| g.name == name) {
+                name.push_str(" (workspace)");
+            }
+            let stored = values.and_then(|v| v.get(&file.name));
+            self.globals.push(GlobalEnvironment {
+                name,
+                variables: file
+                    .environment
+                    .variables
+                    .iter()
+                    .map(|v| variable(v, v.value.clone()))
+                    .collect(),
+                secrets: file
+                    .environment
+                    .secrets
+                    .iter()
+                    .map(|v| {
+                        let value = stored.and_then(|s| s.get(&v.name));
+                        variable(v, value.cloned().unwrap_or_default())
+                    })
+                    .collect(),
+                file: Some((workspace.clone(), file.name.clone())),
+            });
+        }
+    }
+
+    /// The values of the chosen global environment with what it inherits,
+    /// and the names of those that are secrets.
+    fn global_values(&self) -> (Vec<(String, String)>, Vec<String>) {
+        let Some(global) = self.global() else {
+            return Default::default();
+        };
+        let Some((root, file)) = &global.file else {
+            return (global.values(), Vec::new());
+        };
+        let Some(resolved) = collection::resolve_environment(&self.workspace_environments, file)
+        else {
+            return Default::default();
+        };
+        let environment = resolved.environment;
+        let mut values: Vec<(String, String)> = environment
+            .variables
+            .iter()
+            .map(|v| (v.name.clone(), v.value.clone()))
+            .collect();
+        let mut secrets = Vec::new();
+        for secret in &environment.secrets {
+            let value = resolved
+                .chain
+                .iter()
+                .find_map(|env| self.secrets.get(root)?.get(env)?.get(&secret.name));
+            if let Some(value) = value {
+                values.push((secret.name.clone(), value.clone()));
+                secrets.push(secret.name.clone());
+            }
+        }
+        (values, secrets)
     }
 
     /// Writes the cookies that are meant to last.
@@ -217,10 +344,7 @@ impl Session {
                 }
             }
         }
-        context.global = self
-            .global()
-            .map(GlobalEnvironment::values)
-            .unwrap_or_default();
+        (context.global, context.global_secrets) = self.global_values();
         context.external = self.external.clone();
         context.state = self.state.clone();
         context.scripts = self.settings.scripts;
