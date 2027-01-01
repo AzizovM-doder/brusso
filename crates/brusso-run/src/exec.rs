@@ -100,6 +100,8 @@ impl State {
 #[derive(Clone)]
 pub struct Context {
     pub client: Client,
+    /// Client certificates given besides the collection's own.
+    pub certificates: Vec<network::CertConfig>,
     /// The collection folder.
     pub root: Option<PathBuf>,
     pub collection_name: String,
@@ -132,6 +134,7 @@ impl Context {
     pub fn new(client: Client) -> Self {
         Context {
             client,
+            certificates: Vec::new(),
             root: None,
             collection_name: String::new(),
             env_name: None,
@@ -748,7 +751,8 @@ impl Context {
     fn connected(&self, chain: &Chain, request: &Document) -> Context {
         let mut context = self.clone();
         if let Some(root) = &self.root {
-            let config = network::read(root);
+            let mut config = network::read(root);
+            config.certificates.extend(self.certificates.clone());
             if config != NetworkConfig::default() {
                 let mut values = variables(&scopes(self, chain, request));
                 values.extend(self.prompts.clone());

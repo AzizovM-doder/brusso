@@ -24,6 +24,7 @@ Without paths, every request of the collection around the current folder runs.
 A folder runs its own requests; add -r for the folders inside it.
 
   --env NAME                 environment of the collection
+  --env-file FILE            environment file (.bru or .json), over --env
   --env-var NAME=VALUE       set or replace a variable (repeatable)
   --global-env NAME          global environment saved in Brusso
   --global-env-var NAME=VALUE
@@ -41,6 +42,9 @@ A folder runs its own requests; add -r for the folders inside it.
   --cacert FILE              also trust the authorities in this PEM file
   --disable-cookies          neither keep nor send cookies
   --noproxy                  ignore the system proxy
+  --client-cert-config FILE  more client certificates, as `bru run` takes them
+  -o, --output FILE          write the results to a file
+  -f, --format FORMAT        of --output: json (default), junit or html
   --reporter-json FILE       write a JSON report
   --reporter-junit FILE      write a JUnit XML report
   --reporter-html FILE       write an HTML report
@@ -67,6 +71,10 @@ const OTHER: i32 = 255;
 struct Args {
     paths: Vec<PathBuf>,
     env: Option<String>,
+    env_file: Option<PathBuf>,
+    client_cert_config: Option<PathBuf>,
+    output: Option<PathBuf>,
+    format: Option<String>,
     env_vars: Vec<(String, String)>,
     global_env: Option<String>,
     global_env_vars: Vec<(String, String)>,
@@ -131,6 +139,10 @@ fn parse(args: Vec<String>) -> Result<Args, Failure> {
             "-h" | "--help" => parsed.help = true,
             "-r" => parsed.recursive = true,
             "--env" => parsed.env = Some(value()?),
+            "--env-file" => parsed.env_file = Some(value()?.into()),
+            "--client-cert-config" => parsed.client_cert_config = Some(value()?.into()),
+            "-o" | "--output" => parsed.output = Some(value()?.into()),
+            "-f" | "--format" => parsed.format = Some(value()?),
             "--secrets-env-file" => parsed.secrets_env_file = Some(value()?.into()),
             "--env-var" => parsed.env_vars.push(pair(&value()?)?),
             "--global-env" => parsed.global_env = Some(value()?),
@@ -172,6 +184,20 @@ fn parse(args: Vec<String>) -> Result<Args, Failure> {
             }
             _ => parsed.paths.push(arg.into()),
         }
+    }
+    if let Some(output) = parsed.output.take() {
+        let reporter = match parsed.format.as_deref().unwrap_or("json") {
+            "json" => &mut parsed.reporter_json,
+            "junit" => &mut parsed.reporter_junit,
+            "html" => &mut parsed.reporter_html,
+            other => {
+                return Err(Failure(
+                    OTHER,
+                    format!("--format is json, junit or html, not {other}"),
+                ))
+            }
+        };
+        *reporter = Some(output);
     }
     Ok(parsed)
 }
@@ -259,6 +285,40 @@ fn replace(list: &mut Vec<(String, String)>, name: &str, value: &str) {
     list.push((name.to_string(), value.to_string()));
 }
 
+/// An environment kept in a file of its own: `.bru`, or Bruno's JSON export.
+fn environment_file(path: &Path) -> Result<Environment, String> {
+    if path.extension().is_some_and(|e| e == "bru") {
+        return read_document(path).map(|doc| Environment::from(&doc));
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let rows = value
+        .get("variables")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("it has no `variables` list")?;
+    let variables = rows
+        .iter()
+        .filter_map(|row| {
+            let name = row.get("name")?.as_str()?.to_string();
+            let value = match row.get("value") {
+                Some(serde_json::Value::String(text)) => text.clone(),
+                Some(serde_json::Value::Null) | None => String::new(),
+                Some(other) => other.to_string(),
+            };
+            let enabled = row.get("enabled").and_then(serde_json::Value::as_bool) != Some(false);
+            Some(KeyValue {
+                name,
+                value,
+                enabled,
+            })
+        })
+        .collect();
+    Ok(Environment {
+        variables,
+        ..Environment::default()
+    })
+}
+
 /// The context of the run, and the secrets given on the command line, which
 /// reports must not show either.
 fn context(
@@ -281,6 +341,10 @@ fn context(
         .build()
         .map_err(|e| Failure(OTHER, format!("cannot create the HTTP client: {e}")))?;
     let mut context = Context::new(client);
+    if let Some(path) = &args.client_cert_config {
+        context.certificates =
+            crate::network::certificates_from_file(path).map_err(|e| Failure(NOT_FOUND, e))?;
+    }
     context.root = Some(collection.root.clone());
     context.collection_name = collection.name.clone();
 
@@ -329,6 +393,15 @@ fn context(
                 }
             }
         }
+    }
+    if let Some(path) = &args.env_file {
+        let file = environment_file(path)
+            .map_err(|e| Failure(NO_ENVIRONMENT, format!("{}: {e}", path.display())))?;
+        for variable in file.variables {
+            environment.variables.retain(|v| v.name != variable.name);
+            environment.variables.push(variable);
+        }
+        environment.secrets.extend(file.secrets);
     }
     for (name, value) in &args.env_vars {
         if environment.secrets.iter().any(|s| s.name == *name) {
@@ -631,6 +704,7 @@ Usage: brusso mock [folder] [options]
 Serves the response examples of a collection on this computer until stopped.
 
   --port N       port to listen on (default: 4000)
+  --openapi FILE answer from an OpenAPI or Swagger file instead
   --delay MS     wait before every response
 
 The x-mock-response-name or x-mock-response-code header picks one example.
@@ -647,7 +721,15 @@ pub fn mock(args: Vec<String>) -> i32 {
 fn serve_mock(args: Vec<String>) -> Result<i32, Failure> {
     let mut args = args.into_iter();
     let (mut folder, mut port, mut delay) = (None, 4000u16, 0u64);
+    let mut openapi: Option<PathBuf> = None;
     while let Some(arg) = args.next() {
+        if arg == "--openapi" {
+            let file = args
+                .next()
+                .ok_or_else(|| Failure(OTHER, "--openapi needs a file".to_string()))?;
+            openapi = Some(file.into());
+            continue;
+        }
         let mut number = || {
             args.next()
                 .and_then(|v| v.parse::<u64>().ok())
@@ -669,31 +751,38 @@ fn serve_mock(args: Vec<String>) -> Result<i32, Failure> {
             path => folder = Some(PathBuf::from(path)),
         }
     }
-    let start = match folder {
-        Some(folder) => folder,
-        None => std::env::current_dir().map_err(|e| Failure(OTHER, e.to_string()))?,
+    let routes = match openapi {
+        Some(file) => crate::port::openapi_routes(&file)
+            .map_err(|e| Failure(NOT_FOUND, format!("{}: {e}", file.display())))?,
+        None => {
+            let start = match folder {
+                Some(folder) => folder,
+                None => std::env::current_dir().map_err(|e| Failure(OTHER, e.to_string()))?,
+            };
+            let start = start
+                .canonicalize()
+                .map_err(|e| Failure(NOT_FOUND, format!("{}: {e}", start.display())))?;
+            let root = collection_root(&start).ok_or_else(|| {
+                Failure(
+                    NOT_IN_COLLECTION,
+                    "no bruno.json or opencollection.yml here or above".to_string(),
+                )
+            })?;
+            let collection =
+                Collection::open(&root).map_err(|e| Failure(OTHER, format!("cannot open: {e}")))?;
+            let (routes, problems) = crate::mock::routes(&collection);
+            for problem in problems {
+                eprintln!("brusso: {problem}");
+            }
+            if routes.is_empty() {
+                return Err(Failure(
+                    NOT_FOUND,
+                    "no request of this collection has a saved response example".to_string(),
+                ));
+            }
+            routes
+        }
     };
-    let start = start
-        .canonicalize()
-        .map_err(|e| Failure(NOT_FOUND, format!("{}: {e}", start.display())))?;
-    let root = collection_root(&start).ok_or_else(|| {
-        Failure(
-            NOT_IN_COLLECTION,
-            "no bruno.json or opencollection.yml here or above".to_string(),
-        )
-    })?;
-    let collection =
-        Collection::open(&root).map_err(|e| Failure(OTHER, format!("cannot open: {e}")))?;
-    let (routes, problems) = crate::mock::routes(&collection);
-    for problem in problems {
-        eprintln!("brusso: {problem}");
-    }
-    if routes.is_empty() {
-        return Err(Failure(
-            NOT_FOUND,
-            "no request of this collection has a saved response example".to_string(),
-        ));
-    }
     for route in &routes {
         println!(
             "{} {}  {} ({})",

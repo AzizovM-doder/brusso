@@ -30,6 +30,8 @@ pub struct MockView {
     root: PathBuf,
     port: Entity<InputState>,
     delay: Entity<InputState>,
+    /// An OpenAPI file to answer from instead of the saved examples.
+    spec: Entity<InputState>,
     routes: Vec<Route>,
     problems: Vec<String>,
     server: Option<Mock>,
@@ -54,6 +56,9 @@ impl MockView {
             root,
             port: field("4000", window, cx),
             delay: field("0", window, cx),
+            spec: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("openapi.yaml (empty: saved examples)")
+            }),
             routes: Vec::new(),
             problems: Vec::new(),
             server: None,
@@ -65,14 +70,27 @@ impl MockView {
 
     /// Reads the examples again.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        match Collection::open(&self.root) {
-            Ok(collection) => {
-                (self.routes, self.problems) = mock::routes(&collection);
+        let spec = self.spec.read(cx).value().trim().to_string();
+        let found = if spec.is_empty() {
+            Collection::open(&self.root)
+                .map(|collection| mock::routes(&collection))
+                .map_err(|e| e.to_string())
+        } else {
+            // A relative path starts at the collection.
+            brusso_run::port::openapi_routes(&self.root.join(spec))
+                .map(|routes| (routes, Vec::new()))
+        };
+        match found {
+            Ok(found) => {
+                (self.routes, self.problems) = found;
                 if let Some(server) = &self.server {
                     server.set_routes(self.routes.clone());
                 }
             }
-            Err(error) => self.problems = vec![error.to_string()],
+            Err(error) => {
+                self.routes.clear();
+                self.problems = vec![error];
+            }
         }
         cx.notify();
     }
@@ -276,6 +294,12 @@ impl Render for MockView {
                  on this computer only.",
             ))
             .child(controls)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child("OpenAPI file")
+                    .child(div().flex_1().child(Input::new(&self.spec).small())),
+            )
             .children(
                 self.note
                     .clone()
@@ -297,7 +321,7 @@ impl Render for MockView {
                         Button::new("mock-reload")
                             .ghost()
                             .small()
-                            .label("Reload examples")
+                            .label("Reload")
                             .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                     ),
             )

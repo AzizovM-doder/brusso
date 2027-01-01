@@ -9,7 +9,9 @@ use serde_json::{json, Map, Value};
 use super::{blank, blank_request, row, set_auth, text_of, Collection, Environment, Node};
 use crate::collection::{self, read_document};
 use crate::draft::{self, MultipartRow};
+use crate::examples::Example;
 use crate::inherit::Chain;
+use crate::mock::Route;
 
 const METHODS: [&str; 8] = [
     "get", "post", "put", "patch", "delete", "head", "options", "trace",
@@ -189,6 +191,112 @@ fn servers(root: &Value) -> Vec<(String, String)> {
         out.push((name, url.trim_end_matches('/').to_string()));
     }
     out
+}
+
+/// A mock answer for every response of every operation: its example, or one
+/// built from its schema.
+pub(super) fn mock_routes(root: &Value, file: &Path) -> Result<Vec<Route>, String> {
+    let paths = root
+        .get("paths")
+        .and_then(Value::as_object)
+        .ok_or("the description has no paths")?;
+    // `https://host/v2` puts every path below `/v2`.
+    let base = servers(root)
+        .first()
+        .map(|(_, url)| crate::mock::path_of(url).0)
+        .unwrap_or_default();
+    let base = base.trim_end_matches('/');
+    let mut routes = Vec::new();
+    for (path, item) in paths {
+        let item = resolve(root, item);
+        for method in METHODS {
+            let Some(operation) = item.get(method) else {
+                continue;
+            };
+            let name = ["summary", "operationId"]
+                .iter()
+                .map(|key| str_of(operation, key))
+                .find(|text| !text.is_empty())
+                .unwrap_or(path);
+            let Some(responses) = operation.get("responses").and_then(Value::as_object) else {
+                continue;
+            };
+            for (code, response) in responses {
+                // `default` and ranges such as `2XX` have no one status.
+                let Ok(status) = code.parse::<u16>() else {
+                    continue;
+                };
+                let response = resolve(root, response);
+                let (content_type, body) = mock_body(root, response);
+                let full = format!("{base}{}", colon_path(path));
+                routes.push(Route {
+                    method: method.to_ascii_uppercase(),
+                    path: full.clone(),
+                    query: Vec::new(),
+                    request: name.to_string(),
+                    file: file.to_path_buf(),
+                    example: Example {
+                        name: format!("{code} {}", str_of(response, "description"))
+                            .trim()
+                            .to_string(),
+                        method: method.to_ascii_uppercase(),
+                        url: full,
+                        status,
+                        status_text: String::new(),
+                        headers: content_type
+                            .iter()
+                            .map(|t| ("Content-Type".to_string(), t.clone()))
+                            .collect(),
+                        body_type: Example::body_type_of(
+                            content_type.as_deref().unwrap_or_default(),
+                        )
+                        .to_string(),
+                        body,
+                    },
+                });
+            }
+        }
+    }
+    if routes.is_empty() {
+        return Err("the description has no response with a status code".to_string());
+    }
+    Ok(routes)
+}
+
+/// The type and text of one response: OpenAPI 3 keeps them under `content`,
+/// Swagger 2 on the response itself.
+fn mock_body(root: &Value, response: &Value) -> (Option<String>, String) {
+    let content = response.get("content").and_then(Value::as_object);
+    let picked = content.and_then(|content| {
+        content
+            .iter()
+            .find(|(kind, _)| kind.contains("json"))
+            .or_else(|| content.iter().next())
+    });
+    let (kind, holder) = match picked {
+        Some((kind, holder)) => (kind.clone(), holder),
+        None => ("application/json".to_string(), response),
+    };
+    let example = example_of(root, holder)
+        .or_else(|| {
+            response
+                .get("examples")
+                .and_then(|e| e.get("application/json"))
+                .cloned()
+        })
+        .or_else(|| {
+            holder
+                .get("schema")
+                .map(|schema| sample(root, schema, 0, &mut MAX_SAMPLE_NODES.clone()))
+        });
+    match example {
+        None => (None, String::new()),
+        Some(Value::String(text)) => (Some(kind), text),
+        Some(value) => (
+            Some(kind),
+            serde_json::to_string_pretty(&value).unwrap_or_default(),
+        ),
+    }
 }
 
 fn scheme<'a>(root: &'a Value, name: &str) -> Option<&'a Value> {

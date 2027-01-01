@@ -106,6 +106,23 @@ fn certificate(entry: &Value) -> CertConfig {
     }
 }
 
+/// The certificates of a file for `--client-cert-config`, in the shape `bru`
+/// takes: `{"enabled": true, "certs": [...]}`.
+pub fn certificates_from_file(path: &Path) -> Result<Vec<CertConfig>, String> {
+    let source = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let value: Value = serde_json::from_str(&source)
+        .map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
+    let certs = value
+        .get("certs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{} has no `certs` list", path.display()))?;
+    if value.get("enabled").and_then(Value::as_bool) != Some(true) {
+        return Ok(Vec::new());
+    }
+    Ok(certs.iter().map(certificate).collect())
+}
+
 /// Reads the `proxy` object, in today's shape or the older one with `enabled`.
 fn proxy(value: &Value) -> ProxyConfig {
     let (mode, config) = match value.get("enabled") {

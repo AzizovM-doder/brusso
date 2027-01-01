@@ -81,6 +81,21 @@ pub fn read(path: &Path) -> Result<Imported, String> {
     parse(&text)
 }
 
+/// What a mock server answers according to an OpenAPI or Swagger file.
+pub fn openapi_routes(path: &Path) -> Result<Vec<crate::mock::Route>, String> {
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > MAX_SIZE {
+        return Err("not a file of at most 30 MB".to_string());
+    }
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let value: Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(_) => to_json(&serde_yaml_ng::from_str(text).map_err(|e| e.to_string())?),
+    };
+    openapi::mock_routes(&value, path)
+}
+
 /// [`read`] for text already in memory.
 pub fn parse(text: &str) -> Result<Imported, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);

@@ -187,3 +187,44 @@ fn fails_filters_and_reports_bad_input_by_exit_code() {
     assert_eq!(run(&["/"]), 4);
     assert_eq!(run(&["--help"]), 0);
 }
+
+#[test]
+fn takes_an_environment_file_and_one_output() {
+    let folder = collection("envfile");
+    let root = folder.0.to_str().unwrap().to_string();
+    // The url comes from `--env`, the name from the file.
+    write(
+        &folder.0,
+        "name.bru",
+        "vars {\n  name: file\n  token: t\n}\n",
+    );
+    write(
+        &folder.0,
+        "one.bru",
+        "meta {\n  name: one\n}\n\nget {\n  url: {{url}}/?name={{name}}\n}\n\n\
+         assert {\n  res.body.name: eq file\n}\n",
+    );
+    write(
+        &folder.0,
+        "certs.json",
+        r#"{"enabled":true,"certs":[{"domain":"x","type":"cert","certFilePath":"no.pem","keyFilePath":"no.key"}]}"#,
+    );
+    let code = run(&[
+        &format!("{root}/one.bru"),
+        "--env",
+        "local",
+        "--env-file",
+        &format!("{root}/name.bru"),
+        "--client-cert-config",
+        &format!("{root}/certs.json"),
+        "-o",
+        &format!("{root}/out.xml"),
+        "-f",
+        "junit",
+    ]);
+    assert_eq!(code, 0);
+    let written = std::fs::read_to_string(folder.0.join("out.xml")).unwrap();
+    assert!(written.contains("<testsuite"), "{written}");
+    assert_eq!(run(&[&root, "--env-file", "/nonexistent.json"]), 6);
+    assert_eq!(run(&[&root, "-o", "x", "-f", "yaml"]), 255);
+}

@@ -129,3 +129,26 @@ fn imports_wsdl() {
     );
     assert!(port::parse(&hostile).is_err());
 }
+
+#[test]
+fn mocks_the_responses_of_an_openapi_file() {
+    let file = std::env::temp_dir().join(format!("brusso-mock-{}.yaml", std::process::id()));
+    std::fs::write(
+        &file,
+        "openapi: 3.0.0\nservers:\n  - url: https://x.test/v1\npaths:\n  /users/{id}:\n    get:\n      \
+         summary: One user\n      responses:\n        '200':\n          description: ok\n          \
+         content:\n            application/json:\n              schema:\n                type: object\n                \
+         properties:\n                  id: {type: integer}\n        '404':\n          \
+         description: missing\n        default:\n          description: other\n",
+    )
+    .unwrap();
+    let routes = port::openapi_routes(&file).unwrap();
+    assert_eq!(routes.len(), 2);
+    assert_eq!(routes[0].method, "GET");
+    assert_eq!(routes[0].path, "/v1/users/:id");
+    assert_eq!(routes[0].example.status, 200);
+    assert!(routes[0].example.body.contains("\"id\": 0"));
+    assert_eq!(routes[1].example.status, 404);
+    assert!(routes[1].example.body.is_empty());
+    std::fs::remove_file(file).unwrap();
+}

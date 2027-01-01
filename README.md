@@ -241,15 +241,16 @@ brusso docs generate -o api.html --envs local
 brusso mock . --port 4000 --delay 200
 ```
 
-- Аз **Response examples**-и request-ҳо ҷавоб медиҳад, танҳо дар
+- Аз **Response examples**-и request-ҳо ҷавоб медиҳад, ё аз файли OpenAPI /
+  Swagger (майдони **OpenAPI file**, ё `brusso mock --openapi api.yaml`).
+  Танҳо дар
   `127.0.0.1`. CORS кушода аст (мисли Bruno).
 - Мувофиқат аз рӯи method ва path; `:id` ва `{{var}}` ба ҳар қимат мувофиқанд.
 - Агар чанд example бошад: аввал аз рӯи query, баъд ҷавоби муваффақ. Бо header-и
   `x-mock-response-name` ё `x-mock-response-code` якеро интихоб кунед (ин
   header-ҳо хоси Brusso мебошанд).
 - Log-и 500 request-и охирин; `404` рӯйхати route-ҳоро нишон медиҳад.
-- Ҳанӯз нест: rule-ҳо аз рӯи body/header, mock аз OpenAPI spec, mock-и
-  дастӣ (бе example).
+- Ҳанӯз нест: rule-ҳо аз рӯи body/header, mock-и дастӣ (бе example).
 
 ## App-ҳо
 
@@ -321,7 +322,8 @@ brusso run users -r --bail --reporter-html report.html
 - Option-ҳо мисли `bru run`: `--env`, `--env-var`, `--global-env`, `-r`,
   `--csv-file-path`, `--json-file-path`, `--iteration-count`, `--delay`,
   `--bail`, `--tags`, `--exclude-tags`, `--tests-only`, `--insecure`, `--cacert`,
-  `--disable-cookies`, `--noproxy`, `--reporter-json/junit/html`,
+  `--disable-cookies`, `--noproxy`, `--env-file`, `--client-cert-config`,
+  `-o`/`-f`, `--reporter-json/junit/html`,
   `--reporter-skip-…`. Ҳама: `brusso run --help`.
 - Exit code: `0` ҳама гузашт, `1` request, assertion ё test афтод.
 - Дар script: `bru.runner.iterationData.get/has/unset`, `iterationIndex`,
@@ -334,8 +336,7 @@ brusso run users -r --bail --reporter-html report.html
   онҳоро бо `--env-var name=value` диҳед.
 - Дар CI бе вобастагиҳои графикӣ: `cargo build --release -p brusso-run`
   (`target/release/brusso-cli run …`).
-- Ҳанӯз нест: `--parallel`, `--client-cert-config`, `--env-file`.
-  Формати ҳисоботҳо ба Bruno наздик аст, вале айнан як нест.
+- Формати ҳисоботҳо ба Bruno наздик аст, вале айнан як нест.
 
 ## Script, Assert, Tests
 
@@ -411,8 +412,8 @@ brusso run users -r --bail --reporter-html report.html
 
 ## Ҳанӯз нест
 
-- Vault Cloud, Google Cloud ва 1Password secret-ҳо; autocomplete-и AI; mock аз
-  OpenAPI ва rule-ҳои он; App дар дохили барнома.
+- Vault Cloud, Google Cloud ва 1Password secret-ҳо; autocomplete-и AI;
+  rule-ҳои mock; App дар дохили барнома.
 - Автопурракунӣ дар editor-и GraphQL.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
