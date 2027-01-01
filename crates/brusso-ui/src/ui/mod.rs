@@ -4,6 +4,7 @@ mod ai;
 mod app;
 mod app_view;
 mod auth;
+mod bruno;
 mod code;
 mod dialogs;
 mod docs;
@@ -28,6 +29,7 @@ mod vars;
 
 use std::path::PathBuf;
 
+use gpui::Styled as _;
 use gpui::{
     px, size, AppContext as _, Bounds, KeyBinding, WindowBounds, WindowDecorations, WindowOptions,
 };
@@ -135,7 +137,10 @@ pub fn run(collection: Option<PathBuf>) {
                 let view = cx.new(|cx| app::BrussoApp::new(collection, window, cx));
                 app::bind_actions(&view, window.window_handle(), cx);
                 app::guard_close(&view, window, cx);
-                cx.new(|cx| Root::new(view, window, cx))
+                cx.new(|cx| {
+                    // Dialogs and menus take Bruno's text size too.
+                    Root::new(view, window, cx).text_size(theme::r(theme::TEXT))
+                })
             });
             cx.spawn(async move |cx| {
                 if let Err(error) = opened.await {

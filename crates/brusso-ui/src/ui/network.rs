@@ -248,7 +248,6 @@ impl Render for Form {
         });
         v_flex()
             .gap_3()
-            .text_sm()
             .child(proxy)
             .child(
                 h_flex()

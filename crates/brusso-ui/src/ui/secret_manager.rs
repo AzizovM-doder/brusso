@@ -187,7 +187,6 @@ impl Render for Form {
         let provider = self.provider;
         v_flex()
             .gap_2()
-            .text_sm()
             .child(div().text_color(muted).child(SharedString::from(format!(
                 "Environment “{}”. Only names are written into the collection; values stay in \
                  memory.",

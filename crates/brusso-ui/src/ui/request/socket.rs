@@ -14,9 +14,9 @@ use brusso_run::{
     Target,
 };
 use gpui::{
-    div, prelude::FluentBuilder as _, px, AppContext as _, Context, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window,
+    div, prelude::FluentBuilder as _, AppContext as _, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, Window,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
@@ -24,7 +24,6 @@ use gpui_component::{
     input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     resizable::{h_resizable, resizable_panel, v_resizable},
-    tab::{Tab, TabBar},
     v_flex, ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
 };
 use gpui_kit_assets::IconName;
@@ -32,7 +31,13 @@ use prost_reflect::MethodDescriptor;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use super::{RequestPanel, RequestTab};
-use crate::{runner, ui::theme};
+use crate::{
+    runner,
+    ui::{
+        bruno,
+        theme::{self, r},
+    },
+};
 
 const MAX_LINES: usize = 500;
 const MAX_SHOWN: usize = 4000;
@@ -746,26 +751,28 @@ impl RequestPanel {
                 .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx)))
         };
         let label = if grpc.is_some() { "gRPC" } else { "WS" };
-        div().px_3().py_2().child(
+        div().px(r(16.)).pt(r(12.)).pb(r(16.)).child(
             h_flex()
-                .h(px(36.))
-                .px_2()
-                .gap_2()
+                .h(r(33.6))
+                .px(r(8.))
+                .gap(r(8.))
                 .items_center()
-                .rounded_md()
+                .rounded(r(6.))
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(
                     div()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(r(theme::SMALL))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme::method_color(label, cx.theme().is_dark()))
                         .child(label),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(&self.url).appearance(false)),
+                    div().flex_1().min_w_0().child(
+                        Input::new(&self.url)
+                            .appearance(false)
+                            .text_size(r(theme::TEXT)),
+                    ),
                 )
                 .children(grpc.map(|state| self.method_menu(state, cx)))
                 .child(
@@ -835,7 +842,6 @@ impl RequestPanel {
         };
         v_flex()
             .gap_2()
-            .text_sm()
             .child(
                 div()
                     .text_color(muted)
@@ -879,23 +885,32 @@ impl RequestPanel {
                 .child(self.request_content(cx))
                 .into_any_element()
         };
-        v_flex()
-            .size_full()
-            .child(
-                TabBar::new("socket-tabs")
-                    .px_2()
-                    .underline()
-                    .small()
-                    .selected_index(selected_tab)
-                    .on_click(cx.listener(move |this, index: &usize, _, cx| {
-                        if let Some(&(tab, _)) = tabs.get(*index) {
-                            this.request_tab = tab;
-                            cx.notify();
-                        }
-                    }))
-                    .children(tabs.iter().map(|&(_, label)| Tab::new().label(label))),
-            )
-            .child(div().flex_1().min_h_0().p_3().child(content))
+        let view = cx.entity();
+        let line = bruno::tabs(
+            "socket-tabs",
+            tabs.iter()
+                .map(|&(_, label)| bruno::Tab::new(label))
+                .collect(),
+            selected_tab,
+            false,
+            cx,
+            move |index, _, cx| {
+                if let Some(&(tab, _)) = tabs.get(index) {
+                    view.update(cx, |this, cx| {
+                        this.request_tab = tab;
+                        cx.notify();
+                    })
+                }
+            },
+        );
+        v_flex().size_full().px(r(16.)).child(line).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .mt(r(16.))
+                .pb(r(16.))
+                .child(content),
+        )
     }
 
     fn composer(&self, socket: &Socket, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1039,7 +1054,6 @@ impl RequestPanel {
         };
         v_flex()
             .size_full()
-            .text_sm()
             .child(
                 h_flex()
                     .px_3()
@@ -1077,14 +1091,14 @@ impl RequestPanel {
                             .items_start()
                             .child(
                                 div()
-                                    .w(px(56.))
+                                    .w(r(56.))
                                     .flex_shrink_0()
                                     .text_color(muted)
                                     .child(format!("{:.1}s", line.after)),
                             )
                             .child(
                                 div()
-                                    .w(px(12.))
+                                    .w(r(12.))
                                     .flex_shrink_0()
                                     .text_color(if line.problem { red } else { muted })
                                     .child(line.sign),

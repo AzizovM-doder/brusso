@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui::{
-    div, prelude::FluentBuilder as _, px, uniform_list, Context, Entity, InteractiveElement as _,
+    div, prelude::FluentBuilder as _, uniform_list, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
 };
 use gpui_component::{
@@ -18,9 +18,12 @@ use gpui_kit_assets::IconName;
 
 use super::{BrussoApp, Command, TabKey};
 use crate::collection::RowKind;
-use crate::ui::theme;
+use crate::ui::theme::{self, r};
 
-const ROW: f32 = 28.;
+/// A line of Bruno's tree is 1.6 rem high.
+const ROW: f32 = 25.6;
+/// The step to the right for each folder, with its guide line.
+const INDENT: f32 = 16.;
 
 /// The colored method label.
 pub(super) fn badge(method: Option<&str>, broken: bool, dark: bool) -> gpui::Div {
@@ -39,8 +42,7 @@ pub(super) fn badge(method: Option<&str>, broken: bool, dark: bool) -> gpui::Div
     div()
         .flex_shrink_0()
         .whitespace_nowrap()
-        .text_size(px(10.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_size(r(theme::TINY))
         .text_color(color)
         .child(label)
 }
@@ -130,24 +132,40 @@ impl BrussoApp {
         root: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let colors = theme::colors(cx.theme().is_dark());
         let hover = cx.theme().list_hover;
         let selected = cx.theme().list_active;
+        let selected_hover = theme::hex(colors.accent_text).opacity(0.16);
+        let bar = theme::hex(colors.accent);
+        let guide = theme::hex(colors.indent);
         let muted = cx.theme().muted_foreground;
         let view = cx.entity();
         h_flex()
             .id(("tree-line", id))
             .group("tree-line")
             .w_full()
-            .h(px(ROW))
-            .pl(px(8. + 14. * depth.min(12) as f32))
-            .pr_1()
-            .gap_2()
+            .h(r(ROW))
+            .pr(r(8.))
             .items_center()
             .cursor_pointer()
-            .when(active, |this| this.bg(selected))
+            .border_l(gpui::px(3.))
+            .border_color(gpui::transparent_black())
+            .when(active, |this| {
+                this.bg(selected)
+                    .border_color(bar)
+                    .hover(move |s| s.bg(selected_hover))
+            })
             .when(!active, |this| this.hover(move |s| s.bg(hover)))
-            .child(lead)
-            .child(div().flex_1().min_w_0().truncate().child(name))
+            .children((0..depth.min(12)).map(|_| {
+                div()
+                    .w(r(INDENT))
+                    .h_full()
+                    .flex_shrink_0()
+                    .border_r_1()
+                    .border_color(guide)
+            }))
+            .child(div().pl(r(if depth == 0 { 4. } else { 8. })).child(lead))
+            .child(div().flex_1().min_w_0().truncate().pl(r(4.)).child(name))
             .when(edited, |this| {
                 this.child(div().text_color(muted).child("•"))
             })
@@ -188,19 +206,21 @@ impl BrussoApp {
                 let folder = root || matches!(row.kind, RowKind::Folder { .. });
                 let lead = match &row.kind {
                     RowKind::Collection { open } | RowKind::Folder { open } => {
-                        div().w(px(14.)).text_color(muted).child(
+                        div().w(r(16.)).text_color(muted).child(
                             Icon::new(if *open {
                                 IconName::ChevronDown
                             } else {
                                 IconName::ChevronRight
                             })
-                            .size_3p5(),
+                            .size_4(),
                         )
                     }
                     RowKind::Request { method, broken } => {
                         // An edited method shows before it is saved.
                         let method = panel.and_then(|p| p.method()).or(method.clone());
-                        badge(method.as_deref(), *broken, dark).w(px(38.))
+                        badge(method.as_deref(), *broken, dark)
+                            .min_w(r(34.))
+                            .mr(r(4.))
                     }
                 };
                 let (view, path) = (view.clone(), row.path.clone());
@@ -217,7 +237,6 @@ impl BrussoApp {
                         root,
                         cx,
                     )
-                    .when(root, |line| line.font_weight(gpui::FontWeight::MEDIUM))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.click_row(index, window, cx)),
                     )
@@ -322,16 +341,22 @@ impl BrussoApp {
         };
 
         let header = h_flex()
-            .h(px(32.))
+            .h(r(28.))
             .flex_shrink_0()
-            .pl_3()
-            .pr_1()
-            .gap_1()
+            .pl(r(8.))
+            .pr(r(4.))
+            .gap(r(1.))
             .items_center()
-            .child(Icon::new(IconName::Box).size_3p5().text_color(muted))
+            .child(
+                div()
+                    .w(r(24.))
+                    .pr(r(6.))
+                    .child(Icon::new(IconName::Box).size_4().text_color(muted)),
+            )
             .child(
                 div()
                     .flex_1()
+                    .text_size(r(theme::SMALL))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Collections"),
             )
@@ -353,6 +378,7 @@ impl BrussoApp {
         let count = self.rows.len();
         v_flex()
             .size_full()
+            .pt(r(4.))
             .bg(cx.theme().sidebar)
             .child(header)
             .when(self.search_open, |column| {

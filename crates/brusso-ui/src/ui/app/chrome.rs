@@ -1,6 +1,6 @@
 //! The window itself: title bar, the split with the sidebar, status bar.
 
-use gpui::{div, px, Context, IntoElement, ParentElement as _, Render, Styled as _, Window};
+use gpui::{div, Context, IntoElement, ParentElement as _, Render, Styled as _, Window};
 use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex, h_resizable,
@@ -10,6 +10,10 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::{request_close, BrussoApp};
+use crate::ui::{
+    bruno,
+    theme::{self, r},
+};
 
 impl BrussoApp {
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -26,11 +30,17 @@ impl BrussoApp {
         let current = self.root();
         let switcher = {
             let view = view.clone();
-            Button::new("switcher")
+            bruno::button("switcher")
                 .ghost()
-                .small()
                 .dropdown_caret(true)
-                .label(name)
+                .child(
+                    div()
+                        .max_w(r(180.))
+                        .truncate()
+                        .text_size(r(theme::TEXT))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(name),
+                )
                 .dropdown_menu(move |mut menu, _, _| {
                     for (name, path) in &open {
                         let this = view.clone();
@@ -72,7 +82,7 @@ impl BrussoApp {
         let (vertical, hidden) = (settings.vertical, settings.sidebar_hidden);
         let dark = cx.theme().is_dark();
         let right = h_flex()
-            .gap_1()
+            .gap(r(2.))
             .pr_1()
             .child(
                 Button::new("toggle-sidebar")
@@ -117,10 +127,14 @@ impl BrussoApp {
 
         let close = view.clone();
         TitleBar::new()
+            .h(r(36.))
+            .bg(cx.theme().sidebar)
+            .border_color(cx.theme().title_bar_border)
             .on_close_window(move |_, window, cx| request_close(&close, window, cx))
             .child(h_flex().gap_1().child(home).child(switcher))
             .child(
                 div()
+                    .text_size(r(theme::TEXT))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Brusso"),
             )
@@ -128,17 +142,18 @@ impl BrussoApp {
     }
 
     fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
+        let colors = theme::colors(cx.theme().is_dark());
         h_flex()
-            .h(px(24.))
+            .h(r(24.))
             .flex_shrink_0()
-            .px_3()
-            .gap_2()
+            .px(r(16.))
+            .gap(r(8.))
             .items_center()
+            .bg(cx.theme().sidebar)
             .border_t_1()
-            .border_color(cx.theme().border)
-            .text_size(px(11.5))
-            .text_color(muted)
+            .border_color(theme::hex(colors.status_border))
+            .text_size(r(theme::SMALL))
+            .text_color(theme::hex(colors.status_text))
             .child(
                 div()
                     .flex_1()
@@ -151,7 +166,10 @@ impl BrussoApp {
 }
 
 impl Render for BrussoApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Bruno's sidebar: 250 px, between 220 and 600, at the zoom in use.
+        let rem = window.rem_size();
+        let px_of = |css: f32| r(css).to_pixels(rem);
         let hidden = self.session.read(cx).settings.sidebar_hidden;
         let body = if hidden {
             self.main_area(cx).into_any_element()
@@ -159,8 +177,8 @@ impl Render for BrussoApp {
             h_resizable("main")
                 .child(
                     resizable_panel()
-                        .size(px(250.))
-                        .size_range(px(190.)..px(480.))
+                        .size(px_of(250.))
+                        .size_range(px_of(220.)..px_of(600.))
                         .child(self.sidebar(cx)),
                 )
                 .child(resizable_panel().child(self.main_area(cx)))
@@ -171,7 +189,7 @@ impl Render for BrussoApp {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .font_family(cx.theme().font_family.clone())
-            .text_size(cx.theme().font_size)
+            .text_size(r(theme::TEXT))
             .child(self.title_bar(cx))
             .child(div().flex_1().min_h_0().child(body))
             .child(self.status_bar(cx))

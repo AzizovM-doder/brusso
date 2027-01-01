@@ -75,7 +75,6 @@ impl Render for Form {
             });
         v_flex()
             .gap_2()
-            .text_sm()
             .child(
                 div()
                     .text_color(muted)

@@ -236,16 +236,16 @@ impl Render for AppView {
             );
         }
 
-        let mut view = v_flex()
-            .size_full()
-            .gap_2()
-            .p_3()
-            .text_sm()
-            .child(bar)
-            .child(div().text_color(muted).child(
-                "HTML with window.bru.ctx, as in a Bruno App. It runs in your browser and can \
+        let mut view =
+            v_flex()
+                .size_full()
+                .gap_2()
+                .p_3()
+                .child(bar)
+                .child(div().text_color(muted).child(
+                    "HTML with window.bru.ctx, as in a Bruno App. It runs in your browser and can \
                  send this collection’s requests: open only code you trust.",
-            ));
+                ));
         if !self.source.standalone {
             view = view.child(
                 Checkbox::new("app-enabled")

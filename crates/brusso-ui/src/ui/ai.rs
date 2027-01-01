@@ -164,7 +164,7 @@ impl Render for Form {
                 })
         };
 
-        let mut view = v_flex().gap_2().text_sm().child(
+        let mut view = v_flex().gap_2().child(
             h_flex()
                 .gap_2()
                 .items_center()

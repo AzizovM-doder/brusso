@@ -270,7 +270,6 @@ impl Render for MockView {
 
         v_flex()
             .gap_2()
-            .text_sm()
             .child(div().text_color(muted).child(
                 "Answers with the saved response examples of this collection, \
                  on this computer only.",

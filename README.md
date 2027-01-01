@@ -396,8 +396,12 @@ brusso run users -r --bail --reporter-html report.html
   (permission 0600) нигоҳ дошта мешаванд.
 - Тартиб додани sidebar бо drag-and-drop ва tab-и global search дар чанд
   collection нест (`Ctrl+K` танҳо дар collection-и ҷорӣ меҷӯяд).
-- Намуди UI ба Bruno танҳо наздик аст: ранг ва тарҳ аз код ё файлҳои Bruno
-  гирифта нашудаанд.
+- Ранг, андоза, padding ва margin-и тирезаи асосӣ аз коди Bruno гирифта
+  шудаанд (`THIRD_PARTY_NOTICES.md`). Лекин UI бо GPUI сохта шудааст, на бо
+  HTML: icon-ҳо, менюҳо, dialog-ҳо ва гӯшаҳои tab-и кушода фарқ доранд. Паҳлӯи
+  Bruno-и кушода муқоиса нашудааст.
+- Ҳарфи Bruno (Inter) танҳо агар насб бошад истифода мешавад (пакетҳо онро
+  тавсия мекунанд).
 
 ## Ҳанӯз нест
 

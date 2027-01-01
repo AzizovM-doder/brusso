@@ -18,7 +18,7 @@ use brusso_run::{
 use std::{sync::Arc, time::Instant};
 
 use gpui::{
-    div, img, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, ClipboardItem,
+    div, img, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClipboardItem,
     Context, Entity, EventEmitter, Image, ImageFormat, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Task, Window,
@@ -30,7 +30,6 @@ use gpui_component::{
     input::{Editor, EditorState, Input, InputEvent, InputState, TextDecorationCollection},
     menu::{DropdownMenu as _, PopupMenuItem},
     resizable_panel,
-    tab::{Tab, TabBar},
     text::TextView,
     v_flex, v_resizable, ActiveTheme as _, Disableable as _, Sizable as _,
 };
@@ -43,12 +42,13 @@ mod socket;
 use super::{
     ai,
     auth::{self, Kind},
-    code, dialogs,
+    bruno, code, dialogs,
     multipart::MultipartEditor,
     rows::{RowsChanged, RowsEditor},
     schema,
     session::Session,
-    theme, tools,
+    theme::{self, r},
+    tools,
     vars::{self, Known, Meaning},
 };
 use crate::{draft, response, runner, save};
@@ -735,10 +735,10 @@ impl RequestPanel {
         let conflict = self.save_error.as_ref().is_some_and(|e| e.can_overwrite());
         let named = self.kind != FileKind::Request;
         h_flex()
-            .px_3()
-            .gap_2()
+            .px(r(16.))
+            .gap(r(8.))
             .items_center()
-            .when(named || self.save_error.is_some(), |this| this.pt_2())
+            .when(named || self.save_error.is_some(), |this| this.pt(r(8.)))
             .when(named, |this| this.child(self.name()))
             .when(named && self.is_edited(), |this| {
                 this.child(div().text_color(muted).child("• not saved"))
@@ -1296,7 +1296,14 @@ impl RequestPanel {
                     }))
             })
             .collect();
-        Some(h_flex().px_3().pb_1().gap_1().flex_wrap().children(chips))
+        Some(
+            h_flex()
+                .px(r(16.))
+                .pb(r(8.))
+                .gap(r(4.))
+                .flex_wrap()
+                .children(chips),
+        )
     }
 
     /// Keeps the cookies the answer set and notes what was sent.
@@ -1504,19 +1511,16 @@ impl RequestPanel {
         let color = theme::method_color(&method, cx.theme().is_dark());
         let sending = matches!(self.exchange, Exchange::Sending(_));
         let edited = self.is_edited();
-        let accent = cx.theme().primary;
-        let muted = cx.theme().muted_foreground;
         let this = cx.entity();
         let selected = method.clone();
 
-        let method_menu = Button::new("method")
+        let method_menu = bruno::button("method")
             .ghost()
-            .small()
             .dropdown_caret(true)
             .child(
                 div()
-                    .w(px(54.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(r(theme::SMALL))
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(color)
                     .child(method),
             )
@@ -1538,56 +1542,69 @@ impl RequestPanel {
             });
         let send = if sending {
             Button::new("cancel")
-                .ghost()
-                .small()
-                .icon(IconName::CircleStop)
-                .tooltip("Cancel")
+                .outline()
+                .label("Cancel")
                 .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
         } else {
             Button::new("send")
                 .primary()
-                .small()
-                .icon(IconName::ArrowRight)
+                .label("Send")
                 .tooltip("Send (Ctrl+Enter)")
                 .disabled(self.doc.method().is_none())
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
         };
+        let send = send.xsmall().h(r(33.6)).min_w(r(65.6)).px(r(12.));
 
-        div().px_3().py_2().child(
-            h_flex()
-                .h(px(36.))
-                .px_1()
-                .gap_1()
-                .items_center()
-                .rounded_md()
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(method_menu)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(&self.url).appearance(false)),
-                )
-                .child(
-                    Button::new("code")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Code)
-                        .tooltip("Generate code")
-                        .on_click(cx.listener(|this, _, window, cx| this.show_code(window, cx))),
-                )
-                .child(
-                    Button::new("save")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Save)
-                        .text_color(if edited { accent } else { muted })
-                        .tooltip("Save (Ctrl+S)")
-                        .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
-                )
-                .child(send),
-        )
+        let colors = theme::colors(cx.theme().is_dark());
+        let icon = theme::hex(colors.icon);
+        let draft = theme::hex(colors.draft);
+
+        h_flex()
+            .px(r(16.))
+            .pt(r(12.))
+            .pb(r(16.))
+            .gap(r(8.))
+            .items_center()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h(r(33.6))
+                    .px(r(2.))
+                    .gap(r(4.))
+                    .items_center()
+                    .rounded(r(6.))
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(method_menu)
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.url)
+                                .appearance(false)
+                                .text_size(r(theme::TEXT)),
+                        ),
+                    )
+                    .child(
+                        h_flex()
+                            .px(r(4.))
+                            .gap(r(4.))
+                            .child(
+                                bruno::icon_button("code", IconName::Code)
+                                    .text_color(icon)
+                                    .tooltip("Generate code")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.show_code(window, cx)
+                                    })),
+                            )
+                            .child(
+                                bruno::icon_button("save", IconName::Save)
+                                    .text_color(if edited { draft } else { icon })
+                                    .tooltip("Save (Ctrl+S)")
+                                    .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
+                            ),
+                    ),
+            )
+            .child(send)
     }
 
     /// A button that shows the current value and offers `values`.
@@ -1986,7 +2003,7 @@ impl RequestPanel {
     }
 
     /// A tab's label, saying how much is in it.
-    fn tab_label(&self, tab: RequestTab, label: &'static str) -> String {
+    fn tab_label(&self, tab: RequestTab, label: &'static str) -> bruno::Tab {
         let rows = |rows: Vec<KeyValue>| rows.iter().filter(|r| r.enabled).count();
         let doc = &self.doc;
         let filled = |block: &str| doc.text_block(block).is_some_and(|t| !t.trim().is_empty());
@@ -2009,11 +2026,13 @@ impl RequestPanel {
             RequestTab::Docs => filled("docs"),
             _ => false,
         };
-        match (count, marked) {
-            (0, false) => label.to_string(),
-            (0, true) => format!("{label} •"),
-            (n, _) => format!("{label} {n}"),
-        }
+        let mut tab = bruno::Tab::new(label);
+        tab.mark = match (count, marked) {
+            (0, false) => None,
+            (0, true) => Some("●".into()),
+            (n, _) => Some(n.to_string().into()),
+        };
+        tab
     }
 
     fn request_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2032,7 +2051,7 @@ impl RequestPanel {
             RequestTab::Body | RequestTab::Script | RequestTab::Tests | RequestTab::Docs
         );
         // What belongs to the open tab sits at the end of the tab line.
-        let mut controls = h_flex().flex_shrink_0().gap_1().pr_2().items_start().pt_1();
+        let mut controls = h_flex().flex_shrink_0().gap(r(4.)).items_center();
         match self.request_tab {
             RequestTab::Body if self.kind == FileKind::Request => {
                 let mode = self.doc.body_mode().to_string();
@@ -2089,31 +2108,32 @@ impl RequestPanel {
             }
             _ => {}
         }
+        let view = cx.entity();
+        let line = bruno::tabs(
+            "request-tabs",
+            tabs.iter()
+                .map(|&(tab, label)| self.tab_label(tab, label))
+                .collect(),
+            selected,
+            true,
+            cx,
+            move |index, _, cx| {
+                if let Some(&(tab, _)) = tabs.get(index) {
+                    view.update(cx, |this, cx| {
+                        this.request_tab = tab;
+                        cx.notify();
+                    })
+                }
+            },
+        );
         v_flex()
             .size_full()
+            .px(r(16.))
             .child(
                 h_flex()
+                    .gap(r(8.))
                     .items_center()
-                    .justify_between()
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            TabBar::new("request-tabs")
-                                .px_2()
-                                .underline()
-                                .small()
-                                .menu(true)
-                                .selected_index(selected)
-                                .on_click(cx.listener(move |this, index: &usize, _, cx| {
-                                    if let Some(&(tab, _)) = tabs.get(*index) {
-                                        this.request_tab = tab;
-                                        cx.notify();
-                                    }
-                                }))
-                                .children(tabs.iter().map(|&(tab, label)| {
-                                    Tab::new().label(self.tab_label(tab, label))
-                                })),
-                        ),
-                    )
+                    .child(div().flex_1().min_w_0().child(line))
                     .child(controls),
             )
             .child(
@@ -2121,7 +2141,8 @@ impl RequestPanel {
                     .id("request-content")
                     .flex_1()
                     .min_h_0()
-                    .p_3()
+                    .mt(r(16.))
+                    .pb(r(16.))
                     .when(!fills, |this| this.overflow_y_scroll())
                     .child(self.request_content(cx)),
             )
@@ -2134,7 +2155,7 @@ impl RequestPanel {
         let pane = v_flex().size_full();
         let message = |text: String, color| {
             div()
-                .p_3()
+                .p(r(16.))
                 .text_color(color)
                 .child(SharedString::from(text))
         };
@@ -2167,10 +2188,9 @@ impl RequestPanel {
                 return pane
                     .child(
                         h_flex()
-                            .px_3()
-                            .py_1()
-                            .gap_3()
-                            .text_sm()
+                            .px(r(16.))
+                            .py(r(4.))
+                            .gap(r(12.))
                             .child(
                                 div()
                                     .text_color(theme::status_color(live.status, dark))
@@ -2188,12 +2208,12 @@ impl RequestPanel {
                             ),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .px_2()
-                            .pb_2()
-                            .child(Editor::new(&self.response_body).readonly(true).h_full()),
+                        div().flex_1().min_h_0().px(r(16.)).pb(r(16.)).child(
+                            Editor::new(&self.response_body)
+                                .readonly(true)
+                                .bordered(false)
+                                .h_full(),
+                        ),
                     );
             }
             Exchange::Done(done) => done,
@@ -2206,26 +2226,36 @@ impl RequestPanel {
             .iter()
             .position(|tab| *tab == self.response_tab)
             .unwrap_or(0);
-        let tabs = TabBar::new("response-tabs")
-            .px_2()
-            .underline()
-            .small()
-            .selected_index(selected)
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                if let Some(&tab) = RESPONSE_TABS.get(*index) {
-                    this.response_tab = tab;
-                    cx.notify();
-                }
-            }))
-            .children(RESPONSE_TABS.map(|tab| {
-                Tab::new().label(match tab {
-                    ResponseTab::Response => "Response".to_string(),
-                    ResponseTab::Headers => "Headers".to_string(),
-                    ResponseTab::Timeline => "Timeline".to_string(),
-                    ResponseTab::Tests if results > 0 => format!("Tests ({passed}/{results})"),
-                    ResponseTab::Tests => "Tests".to_string(),
+        let entity = cx.entity();
+        let tabs = bruno::tabs(
+            "response-tabs",
+            RESPONSE_TABS
+                .map(|tab| {
+                    let mut item = bruno::Tab::new(match tab {
+                        ResponseTab::Response => "Response",
+                        ResponseTab::Headers => "Headers",
+                        ResponseTab::Timeline => "Timeline",
+                        ResponseTab::Tests => "Tests",
+                    });
+                    if tab == ResponseTab::Tests && results > 0 {
+                        item.mark = Some(format!("{passed}/{results}").into());
+                    }
+                    item
                 })
-            }));
+                .into_iter()
+                .collect(),
+            selected,
+            true,
+            cx,
+            move |index, _, cx| {
+                if let Some(&tab) = RESPONSE_TABS.get(index) {
+                    entity.update(cx, |this, cx| {
+                        this.response_tab = tab;
+                        cx.notify();
+                    })
+                }
+            },
+        );
 
         let view = self.response_view;
         let preview_possible = outcome
@@ -2236,9 +2266,9 @@ impl RequestPanel {
             let (for_view, for_more) = (cx.entity(), cx.entity());
             h_flex()
                 .flex_shrink_0()
-                .gap_2()
-                .pr_2()
+                .gap(r(8.))
                 .items_center()
+                .text_size(r(theme::SMALL))
                 .child(
                     Button::new("response-view")
                         .outline()
@@ -2331,7 +2361,7 @@ impl RequestPanel {
                 .font_family(mono.clone())
                 .children(text.lines().map(|line| {
                     div()
-                        .min_h(px(18.))
+                        .min_h(r(20.))
                         .child(SharedString::from(line.to_string()))
                 }))
         };
@@ -2395,10 +2425,12 @@ impl RequestPanel {
                             .map(|note| div().pb_1().text_color(muted).child(note)),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .child(Editor::new(&self.response_body).readonly(true).h_full()),
+                        div().flex_1().min_h_0().child(
+                            Editor::new(&self.response_body)
+                                .readonly(true)
+                                .bordered(false)
+                                .h_full(),
+                        ),
                     )
                     .into_any_element(),
                 ResponseTab::Response => problems().into_any_element(),
@@ -2409,7 +2441,7 @@ impl RequestPanel {
                                 .gap_2()
                                 .py_0p5()
                                 .items_start()
-                                .child(div().w(px(180.)).flex_shrink_0().child(name.clone()))
+                                .child(div().w(r(180.)).flex_shrink_0().child(name.clone()))
                                 .child(
                                     div()
                                         .flex_1()
@@ -2491,6 +2523,8 @@ impl RequestPanel {
 
         pane.child(
             h_flex()
+                .px(r(16.))
+                .gap(r(8.))
                 .justify_between()
                 .items_center()
                 .child(div().flex_1().min_w_0().child(tabs))
@@ -2499,14 +2533,16 @@ impl RequestPanel {
         .children(
             self.response_message
                 .clone()
-                .map(|m| div().px_3().pt_1().text_color(muted).child(m)),
+                .map(|m| div().px(r(16.)).pt(r(4.)).text_color(muted).child(m)),
         )
         .child(
             div()
                 .id("response-content")
                 .flex_1()
                 .min_h_0()
-                .p_3()
+                .mt(r(16.))
+                .px(r(16.))
+                .pb(r(16.))
                 .when(!editor, |this| this.overflow_y_scroll())
                 .child(content),
         )
@@ -2601,7 +2637,6 @@ impl Render for RequestPanel {
                 )
                 .into_any_element();
         }
-        let border = cx.theme().border;
         let request = self.kind == FileKind::Request;
         let vertical = self.session.read(cx).settings.vertical;
 
@@ -2612,26 +2647,19 @@ impl Render for RequestPanel {
                 this.child(self.url_bar(cx))
                     .children(self.variable_strip(cx))
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .border_t_1()
-                    .border_color(border)
-                    .child(if request {
-                        let split = if vertical {
-                            v_resizable("split-below")
-                        } else {
-                            h_resizable("split")
-                        };
-                        split
-                            .child(resizable_panel().child(self.request_pane(cx)))
-                            .child(resizable_panel().child(self.response_pane(cx)))
-                            .into_any_element()
-                    } else {
-                        self.request_pane(cx).into_any_element()
-                    }),
-            )
+            .child(div().flex_1().min_h_0().child(if request {
+                let split = if vertical {
+                    v_resizable("split-below")
+                } else {
+                    h_resizable("split")
+                };
+                split
+                    .child(resizable_panel().child(self.request_pane(cx)))
+                    .child(resizable_panel().child(self.response_pane(cx)))
+                    .into_any_element()
+            } else {
+                self.request_pane(cx).into_any_element()
+            }))
             .into_any_element()
     }
 }

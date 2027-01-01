@@ -10,6 +10,7 @@ gpui_kit_assets::icon_assets!(
     [
         ArrowRight,
         Box,
+        ChevronsRight,
         CircleStop,
         Code,
         Columns2,

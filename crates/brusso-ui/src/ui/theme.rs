@@ -1,47 +1,160 @@
-//! Colors modelled on Bruno's light and dark themes.
+//! Bruno's light and dark themes.
+//!
+//! The colors, and the sizes used across the window, are taken from Bruno
+//! (`packages/bruno-app`, MIT License, Copyright (c) 2022 Anoop M D, Anusree P S
+//! and Contributors). See THIRD_PARTY_NOTICES.md.
 
 use brusso_run::config::ZOOM;
-use gpui::{rgb, App, Hsla};
+use gpui::{rems, rgb, App, Hsla, Rems};
 use gpui_component::{Theme, ThemeMode};
 
-struct Palette {
-    background: u32,
-    sidebar: u32,
-    surface: u32,
-    hover: u32,
-    selected: u32,
-    border: u32,
-    foreground: u32,
-    muted: u32,
-    accent: u32,
-    on_accent: u32,
+/// A length from Bruno's style sheets, given in CSS pixels. Bruno's root font
+/// is 16 px, and so is ours, so the zoom setting scales everything together.
+pub fn r(css: f32) -> Rems {
+    rems(css / 16.)
 }
 
-const LIGHT: Palette = Palette {
+/// Bruno's text size.
+pub const TEXT: f32 = 13.;
+/// The smaller size of tabs, buttons and the status bar.
+pub const SMALL: f32 = 12.;
+/// Method labels.
+pub const TINY: f32 = 11.;
+
+pub struct Colors {
+    pub background: u32,
+    /// Sidebar, title bar, status bar and table headings.
+    pub sidebar: u32,
+    /// A resting request tab.
+    pub tab: u32,
+    /// The line under the request tabs and around the open one.
+    pub tab_line: u32,
+    /// A line of the sidebar under the mouse.
+    pub row_hover: u32,
+    /// Behind the menu line under the mouse.
+    pub menu_hover: u32,
+    pub menu: u32,
+    pub indent: u32,
+    /// Between the panes, around the URL and the menus.
+    pub border: u32,
+    pub table_border: u32,
+    pub input_border: u32,
+    pub foreground: u32,
+    /// Headings of tables.
+    pub heading: u32,
+    pub muted: u32,
+    /// Tabs that are not open.
+    pub faint: u32,
+    /// Icons in the URL bar and the request tabs.
+    pub icon: u32,
+    pub accent: u32,
+    pub accent_text: u32,
+    pub on_accent: u32,
+    /// An unsaved change.
+    pub draft: u32,
+    pub status_border: u32,
+    pub status_text: u32,
+}
+
+const LIGHT: Colors = Colors {
     background: 0xffffff,
     sidebar: 0xf8f8f8,
-    surface: 0xf3f3f3,
-    hover: 0xededed,
-    selected: 0xe4e4e4,
-    border: 0xe2e2e2,
+    tab: 0xf6f6f6,
+    tab_line: 0xefefef,
+    row_hover: 0xeaeaea,
+    menu_hover: 0xf6f6f6,
+    menu: 0xffffff,
+    indent: 0xe5e5e5,
+    border: 0xe5e5e5,
+    table_border: 0xefefef,
+    input_border: 0xcccccc,
     foreground: 0x343434,
-    muted: 0x777777,
-    accent: 0xd08b30,
+    heading: 0x666666,
+    muted: 0x838383,
+    faint: 0x9b9b9b,
+    icon: 0x9b9b9b,
+    accent: 0xd37f17,
+    accent_text: 0xc07a26,
     on_accent: 0xffffff,
+    draft: 0xcc7b1b,
+    status_border: 0xe9e9e9,
+    status_text: 0x646464,
 };
 
-const DARK: Palette = Palette {
-    background: 0x1e1e1e,
-    sidebar: 0x252526,
-    surface: 0x2d2d2e,
-    hover: 0x333334,
-    selected: 0x3d3d40,
-    border: 0x3a3a3c,
+const DARK: Colors = Colors {
+    background: 0x1a1a1a,
+    sidebar: 0x1a1a1a,
+    tab: 0x26292b,
+    tab_line: 0x444444,
+    row_hover: 0x222224,
+    menu_hover: 0x26292b,
+    menu: 0x222224,
+    indent: 0x26292b,
+    border: 0x333333,
+    table_border: 0x2a2a2a,
+    input_border: 0x444444,
     foreground: 0xcccccc,
-    muted: 0x8f8f94,
-    accent: 0xf0b150,
-    on_accent: 0x1e1e1e,
+    heading: 0xcccccc,
+    muted: 0xaaaaaa,
+    faint: 0x999999,
+    icon: 0x9f9f9f,
+    accent: 0xe4ae49,
+    accent_text: 0xe7b85f,
+    on_accent: 0x000000,
+    draft: 0xcc7b1b,
+    status_border: 0x323233,
+    status_text: 0xa9a9a9,
 };
+
+pub fn colors(dark: bool) -> &'static Colors {
+    if dark {
+        &DARK
+    } else {
+        &LIGHT
+    }
+}
+
+/// A color of the palette.
+pub fn hex(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+/// The colors of code, as Bruno's editor draws it.
+fn syntax(dark: bool) -> serde_json::Value {
+    let (keyword, string, number, variable, property, operator, comment) = if dark {
+        (
+            "#f38172", "#e6bf89", "#e496dd", "#e496dd", "#8bc2f9", "#aaaaaa", "#999999",
+        )
+    } else {
+        (
+            "#b94655", "#965d2c", "#b83d7e", "#b83d7e", "#346ab2", "#838383", "#9b9b9b",
+        )
+    };
+    let color = |c: &str| serde_json::json!({ "color": c });
+    serde_json::json!({
+        "keyword": color(keyword),
+        "boolean": color(keyword),
+        "constant": color(keyword),
+        "tag": color(keyword),
+        "string": color(string),
+        "string.escape": color(string),
+        "string.regex": color(string),
+        "string.special": color(string),
+        "number": color(number),
+        "variable": color(variable),
+        "variable.special": color(variable),
+        "property": color(property),
+        "attribute": color(property),
+        "function": color(property),
+        "constructor": color(property),
+        "operator": color(operator),
+        "punctuation": color(operator),
+        "punctuation.bracket": color(operator),
+        "punctuation.delimiter": color(operator),
+        "comment": color(comment),
+        "comment.doc": color(comment),
+    })
+}
 
 /// Switches the mode and lays Bruno's colors over the component theme.
 pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
@@ -52,35 +165,47 @@ pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
     };
     // `change` reloads the built-in colors, so ours go on afterwards.
     Theme::change(mode, None, cx);
-    let p = if dark { &DARK } else { &LIGHT };
-    let c = |hex: u32| -> Hsla { rgb(hex).into() };
+    let p = colors(dark);
+    let c = hex;
+    // Bruno's font, where it is installed; the system's otherwise.
+    let inter = cx
+        .text_system()
+        .all_font_names()
+        .iter()
+        .any(|name| name == "Inter");
     Theme::update(cx, |theme| {
-        // Everything sized in rems follows the font size.
+        // One rem is 16 CSS pixels, as in Bruno.
         let scale = zoom.clamp(ZOOM.0, ZOOM.1) as f32 / 100.;
-        theme.font_size = gpui::px(13. * scale);
-        theme.mono_font_size = gpui::px(12.5 * scale);
-        theme.radius = gpui::px(4.);
-        theme.radius_lg = gpui::px(6.);
+        theme.font_size = gpui::px(16. * scale);
+        theme.mono_font_size = gpui::px(TEXT * scale);
+        if inter {
+            theme.font_family = "Inter".into();
+        }
+        theme.radius = gpui::px(6.);
+        theme.radius_lg = gpui::px(8.);
         theme.shadow = false;
         let mut highlight = (*theme.highlight_theme).clone();
         highlight.style.editor_background = Some(c(p.background));
         highlight.style.editor_active_line = Some(c(p.sidebar));
+        if let Ok(colors) = serde_json::from_value(syntax(dark)) {
+            highlight.style.syntax = colors;
+        }
         theme.highlight_theme = std::sync::Arc::new(highlight);
 
         let t = &mut theme.colors;
         t.background = c(p.background);
         t.foreground = c(p.foreground);
         t.border = c(p.border);
-        t.input = c(p.border);
-        t.muted = c(p.surface);
+        t.input = c(p.input_border);
+        t.muted = c(p.sidebar);
         t.muted_foreground = c(p.muted);
-        t.popover = c(p.background);
+        t.popover = c(p.menu);
         t.popover_foreground = c(p.foreground);
-        t.accent = c(p.hover);
+        t.accent = c(p.menu_hover);
         t.accent_foreground = c(p.foreground);
-        t.secondary = c(p.surface);
-        t.secondary_hover = c(p.hover);
-        t.secondary_active = c(p.selected);
+        t.secondary = c(p.sidebar);
+        t.secondary_hover = c(p.menu_hover);
+        t.secondary_active = c(p.row_hover);
         t.secondary_foreground = c(p.foreground);
         t.primary = c(p.accent);
         t.primary_hover = c(p.accent).opacity(0.9);
@@ -90,49 +215,68 @@ pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
         t.button_primary_hover = c(p.accent).opacity(0.9);
         t.button_primary_active = c(p.accent).opacity(0.8);
         t.button_primary_foreground = c(p.on_accent);
-        t.ring = c(p.accent);
+        t.ring = c(p.accent).opacity(0.8);
         t.caret = c(p.foreground);
         t.selection = c(p.accent).opacity(0.3);
         t.sidebar = c(p.sidebar);
         t.sidebar_foreground = c(p.foreground);
         t.sidebar_border = c(p.border);
-        t.sidebar_accent = c(p.selected);
+        t.sidebar_accent = c(p.row_hover);
         t.tab_bar = c(p.background);
         t.tab = c(p.background);
         t.tab_active = c(p.background);
-        t.tab_foreground = c(p.muted);
+        t.tab_foreground = c(p.faint);
         t.tab_active_foreground = c(p.foreground);
-        t.list_hover = c(p.hover);
-        t.list_active = c(p.selected);
+        t.title_bar = c(p.sidebar);
+        t.title_bar_border = c(p.sidebar);
+        t.list_hover = c(p.row_hover);
+        t.list_active = c(p.accent_text).opacity(0.1);
     });
 }
 
 /// The color of a method badge.
 pub fn method_color(method: &str, dark: bool) -> Hsla {
-    let hex = match (method, dark) {
-        ("GET", false) => 0x059669,
-        ("GET", true) => 0x34d399,
-        ("POST", false) => 0x8e44ad,
-        ("POST", true) => 0xc084fc,
-        ("PUT", false) => 0xc0720c,
-        ("PUT", true) => 0xfbbf24,
-        ("DELETE", false) => 0xb91c1c,
-        ("DELETE", true) => 0xf87171,
-        ("PATCH", false) => 0x0f766e,
-        ("PATCH", true) => 0x2dd4bf,
-        (_, false) => 0x2563eb,
-        (_, true) => 0x60a5fa,
+    let color = match (method, dark) {
+        ("GET", false) => 0x2e8a54,
+        ("GET", true) => 0x73e89a,
+        ("POST" | "PATCH", false) => 0x8d43b1,
+        ("POST", true) => 0x79c8f6,
+        ("PATCH" | "PUT" | "WS", true) => 0xf6ab79,
+        ("PUT" | "WS", false) => 0xc67a10,
+        ("DELETE", false) => 0xce4f3b,
+        ("DELETE", true) => 0xe06552,
+        ("OPTIONS", false) => 0x2e8a87,
+        ("OPTIONS" | "gRPC", true) => 0x52e0c9,
+        ("gRPC", false) => 0x3f48a6,
+        ("HEAD", false) => 0x3089a6,
+        ("HEAD", true) => 0x7ddff2,
+        (_, false) => 0x346ab2,
+        (_, true) => 0x8bc2f9,
     };
-    rgb(hex).into()
+    hex(color)
 }
 
-/// Color of a status code badge.
+/// Color of a status code badge: green for success, red for the rest.
 pub fn status_color(status: u16, dark: bool) -> Hsla {
-    let method = match status {
-        200..300 => "GET",
-        300..400 => "OTHER",
-        400..500 => "PUT",
-        _ => "DELETE",
+    let color = match (status, dark) {
+        (100..300, false) => 0x2e8a54,
+        (100..300, true) => 0x73e89a,
+        (_, false) => 0xce4f3b,
+        (_, true) => 0xda462f,
     };
-    method_color(method, dark)
+    hex(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn syntax_colors_are_understood() {
+        for dark in [false, true] {
+            let colors: gpui_component::highlighter::SyntaxColors =
+                serde_json::from_value(syntax(dark)).expect("syntax colors");
+            assert!(colors.keyword.is_some() && colors.string.is_some());
+        }
+    }
 }

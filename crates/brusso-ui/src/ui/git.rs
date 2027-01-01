@@ -197,7 +197,6 @@ impl Render for Panel {
         let Some(seen) = &self.seen else {
             return v_flex()
                 .gap_2()
-                .text_sm()
                 .when(busy, |this| this.child("Reading…"))
                 .when(self.no_repository, |this| {
                     this.child("This collection is not in a Git repository.")
@@ -382,7 +381,6 @@ impl Render for Panel {
             }));
         v_flex()
             .gap_2()
-            .text_sm()
             .child(header)
             .child(branch_row)
             .child(

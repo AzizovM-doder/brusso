@@ -1,8 +1,8 @@
 //! Right of the sidebar: the collection bar, the tabs and the open view.
 
 use gpui::{
-    div, prelude::FluentBuilder as _, px, Context, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    div, prelude::FluentBuilder as _, Context, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
@@ -13,7 +13,11 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::{sidebar::badge, BrussoApp, Command, TabKey};
-use crate::ui::request::FileKind;
+use crate::ui::{
+    bruno,
+    request::FileKind,
+    theme::{self, r},
+};
 
 /// What the keys do, shown while nothing is open.
 const SHORTCUTS: [(&str, &str); 8] = [
@@ -45,9 +49,8 @@ impl BrussoApp {
         if let Some(global) = &global {
             label = format!("{label} · {global}");
         }
-        Button::new("environment")
+        bruno::button("environment")
             .outline()
-            .small()
             .dropdown_caret(true)
             .label(label)
             .dropdown_menu(move |mut menu, _, _| {
@@ -102,38 +105,37 @@ impl BrussoApp {
             .map(|c| c.name.clone())
             .unwrap_or_default();
         h_flex()
-            .h(px(38.))
+            .h(r(44.))
             .flex_shrink_0()
-            .px_3()
-            .gap_1()
+            .px(r(16.))
+            .gap(r(6.))
             .items_center()
             .child(Icon::new(IconName::Box).size_4().text_color(muted))
-            .child(div().flex_1().min_w_0().truncate().pl_1().child(name))
             .child(
-                Button::new("runner")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Play)
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .pl(r(4.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child(name),
+            )
+            .child(
+                bruno::icon_button("runner", IconName::Play)
                     .tooltip("Run the collection")
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open_runner(None, window, cx)),
                     ),
             )
             .child(
-                Button::new("environments")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Eye)
+                bruno::icon_button("environments", IconName::Eye)
                     .tooltip("Environments (Ctrl+E)")
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open_environments(window, cx)),
                     ),
             )
             .child(
-                Button::new("collection-settings")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Settings2)
+                bruno::icon_button("collection-settings", IconName::Settings2)
                     .tooltip("Collection settings")
                     .on_click(cx.listener(|this, _, window, cx| {
                         if let Some(root) = this.root() {
@@ -146,9 +148,12 @@ impl BrussoApp {
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let dark = cx.theme().is_dark();
-        let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
-        let accent = cx.theme().primary;
+        let colors = theme::colors(dark);
+        let background = cx.theme().background;
+        let line = theme::hex(colors.tab_line);
+        let resting = theme::hex(colors.tab);
+        let icon = theme::hex(colors.icon);
+        let draft = theme::hex(colors.draft);
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
             let active = self.active.as_ref() == Some(tab);
             let (method, name, edited) = match tab {
@@ -181,32 +186,69 @@ impl BrussoApp {
             let (open, close, middle) = (tab.clone(), tab.clone(), tab.clone());
             h_flex()
                 .id(("tab", index))
-                .h_full()
+                .group("request-tab")
                 .flex_shrink_0()
-                .max_w(px(220.))
-                .pl_3()
-                .pr_1()
-                .gap_2()
+                .min_w(r(80.))
+                .max_w(r(180.))
+                .px(r(8.))
+                .gap(r(4.))
                 .items_center()
                 .cursor_pointer()
-                .border_b_2()
-                .border_color(gpui::transparent_black())
-                .when(active, |this| this.border_color(accent))
-                .when(!active, |this| this.text_color(muted))
-                .children(method.map(|m| badge(Some(&m), false, dark)))
-                .child(div().min_w_0().truncate().child(name))
-                .when(edited, |this| {
-                    this.child(div().text_color(accent).child("•"))
+                .border_1()
+                .map(|this| {
+                    if active {
+                        // Open tabs join the page below, over the line.
+                        this.h(r(38.))
+                            .pb(r(4.))
+                            .bg(background)
+                            .border_color(line)
+                            .border_b_0()
+                            .rounded_t(r(8.))
+                    } else {
+                        this.h(r(32.))
+                            .mb(r(4.))
+                            .bg(resting)
+                            .border_color(gpui::transparent_black())
+                            .rounded(r(6.))
+                    }
                 })
+                .children(method.map(|m| badge(Some(&m), false, dark).mr(r(2.))))
+                .child(div().flex_1().min_w_0().truncate().child(name))
                 .child(
-                    Button::new(("close-tab", index))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::X)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.close_tab(close.clone(), window, cx)
-                        })),
+                    // The dot of an unsaved tab gives way to the close button.
+                    div()
+                        .relative()
+                        .size(r(20.))
+                        .flex_shrink_0()
+                        .when(edited, |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .top(r(6.))
+                                    .left(r(6.))
+                                    .size(r(8.))
+                                    .rounded_full()
+                                    .bg(draft)
+                                    .group_hover("request-tab", |s| s.invisible()),
+                            )
+                        })
+                        .child(
+                            div()
+                                .when(edited || !active, |this| {
+                                    this.invisible().group_hover("request-tab", |s| s.visible())
+                                })
+                                .child(
+                                    Button::new(("close-tab", index))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::X)
+                                        .text_color(icon)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.close_tab(close.clone(), window, cx)
+                                        })),
+                                ),
+                        ),
                 )
                 .on_mouse_down(
                     MouseButton::Middle,
@@ -217,28 +259,38 @@ impl BrussoApp {
                 .on_click(cx.listener(move |this, _, _, cx| this.show(open.clone(), cx)))
         });
         let tabs: Vec<_> = tabs.collect();
-        h_flex()
-            .id("tabs")
-            .h(px(32.))
+        div()
+            .relative()
             .flex_shrink_0()
-            .px_2()
-            .overflow_x_scroll()
-            .border_b_1()
-            .border_color(border)
-            .children(tabs)
             .child(
-                div().pl_1().flex_shrink_0().child(
-                    Button::new("new-tab")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Plus)
-                        .tooltip("New request (Ctrl+N)")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(root) = this.root() {
-                                this.new_request(root, window, cx);
-                            }
-                        })),
-                ),
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(gpui::px(1.))
+                    .bg(line),
+            )
+            .child(
+                h_flex()
+                    .id("tabs")
+                    .h(r(40.))
+                    .px(r(8.))
+                    .gap(r(3.))
+                    .items_end()
+                    .overflow_x_scroll()
+                    .children(tabs)
+                    .child(
+                        div().mb(r(4.)).flex_shrink_0().child(
+                            bruno::icon_button("new-tab", IconName::Plus)
+                                .tooltip("New request (Ctrl+N)")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Some(root) = this.root() {
+                                        this.new_request(root, window, cx);
+                                    }
+                                })),
+                        ),
+                    ),
             )
     }
 
@@ -254,7 +306,7 @@ impl BrussoApp {
             .gap_3()
             .child(
                 div()
-                    .text_size(px(22.))
+                    .text_size(r(22.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Brusso"),
             )
@@ -311,7 +363,7 @@ impl BrussoApp {
             .gap_2()
             .children(SHORTCUTS.map(|(what, keys)| {
                 h_flex()
-                    .w(px(320.))
+                    .w(r(320.))
                     .justify_between()
                     .child(div().text_color(muted).child(what))
                     .child(
@@ -320,7 +372,7 @@ impl BrussoApp {
                             .rounded_sm()
                             .border_1()
                             .border_color(border)
-                            .text_size(px(11.5))
+                            .text_size(r(theme::TINY))
                             .child(keys),
                     )
             }))

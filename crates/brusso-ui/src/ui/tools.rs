@@ -60,7 +60,6 @@ impl Render for History {
             .id("history")
             .max_h(px(420.))
             .overflow_y_scroll()
-            .text_sm()
             .when(entries.is_empty(), |list| {
                 list.child(div().text_color(muted).child("Nothing has been sent yet."))
             })
@@ -209,7 +208,6 @@ impl Render for CookieManager {
             }));
         v_flex()
             .gap_2()
-            .text_sm()
             .child(rows)
             .child(div().text_color(muted).child("Add a cookie"))
             .child(
@@ -327,7 +325,6 @@ impl Render for Examples {
         let red = theme::status_color(500, dark);
         if self.list.is_empty() {
             return v_flex()
-                .text_sm()
                 .child(div().text_color(muted).child(
                     "No examples yet. Send the request, then choose \
                      “Save response as example…” from the response menu.",
@@ -373,7 +370,6 @@ impl Render for Examples {
             }));
         v_flex()
             .gap_2()
-            .text_sm()
             .child(rows)
             .child(Editor::new(&self.body).readonly(true).h(px(260.)))
             .children(
@@ -533,11 +529,7 @@ impl Render for Search {
                         open(root.clone(), path.clone(), window, cx);
                     })
             }));
-        v_flex()
-            .gap_2()
-            .text_sm()
-            .child(Input::new(&self.query))
-            .child(rows)
+        v_flex().gap_2().child(Input::new(&self.query)).child(rows)
     }
 }
 

@@ -192,7 +192,6 @@ impl Render for Explorer {
                 }));
         v_flex()
             .gap_2()
-            .text_sm()
             .child(h_flex().gap_1().children(operations))
             .child(
                 h_flex().gap_2().items_start().child(tree).child(
