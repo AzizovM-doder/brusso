@@ -132,6 +132,8 @@ cargo build --release -p brusso-ui
 - **Response examples**: ҷавобро дар файли request нигоҳ медорад, мисли Bruno.
   `set-cookie` навишта намешавад; пеш аз commit худи body-ро санҷед.
 
+Муқоиса бо Bruno қисм ба қисм: [docs/PARITY.md](docs/PARITY.md).
+
 **Ҷойи тугмаҳо** (мисли Bruno): Preferences, Theme, GitHub, Search ва Cookies
 дар status bar-и поён; History, Close all ва Save all дар `⋮`-и sidebar;
 Runner, Mock server, Proxy, Secret manager ва environment дар сатри collection.
