@@ -144,3 +144,40 @@ jobs:
           path: site
       - id: deploy
         uses: actions/deploy-pages@v5
+
+  # The same commands a user types, against the published address.
+  verify:
+    name: Install from the live repository on ${{ matrix.image }}
+    needs: deploy
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "ubuntu:24.04", "fedora:latest"]
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install Brusso from GitHub Pages
+        run: |
+          install_live() {
+            set -e
+            fetch() { curl -fsSL --retry 10 --retry-delay 15 --retry-all-errors -o "$1" "$BASE_URL/$2"; }
+            if command -v apt-get >/dev/null; then
+              apt-get update
+              apt-get install -y curl ca-certificates
+              fetch /etc/apt/sources.list.d/brusso.sources deb/brusso.sources
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y brusso
+              installed=$(dpkg-query -W -f '${Version}' brusso)
+            else
+              fetch /etc/yum.repos.d/brusso.repo rpm/brusso.repo
+              dnf install -y brusso
+              installed=$(rpm -q --qf '%{VERSION}-%{RELEASE}' brusso)
+            fi
+            brusso run --help >/dev/null
+            echo "::notice::installed brusso $installed from $BASE_URL (run $GITHUB_RUN_NUMBER)"
+          }
+          export -f install_live
+          bash -c install_live 2>&1 | tee install.log || {
+            tail -20 install.log | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
