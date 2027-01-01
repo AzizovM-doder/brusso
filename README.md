@@ -155,6 +155,8 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 
 - Сарлавҳаи худӣ бо тугмаҳои тиреза (GNOME дар Wayland ба барнома чорчӯба
   намедиҳад), sidebar-и **Collections**, tab-ҳо.
+- Request ва folder-ро бо муш кашида ба folder-и дигар ё ҷои дигар мегузоред;
+  тартиб (`seq`) дар файлҳо нигоҳ дошта мешавад.
 - **New request**: HTTP, GraphQL ё аз фармони `curl` (`-X`, `-H`, `-d`,
   `--json`, `-F`, `-u`, `-b`, `-G`, `-I`). Файлҳои `@…` хонда намешаванд.
   Option-ҳои дастгиринашуда (масалан `--proxy`, `--cert`) номбар мешаванд.
@@ -180,7 +182,7 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
 | `Ctrl+\` | sidebar |
 | `Alt+Shift+F` | Prettify |
 | `Ctrl+,` | Settings |
-| `Ctrl+K` | ҷустуҷӯи request дар ҳама collection |
+| `Ctrl+K` | ҷустуҷӯи request дар ҳамаи collection-ҳои кушода |
 | `Ctrl +`, `Ctrl -`, `Ctrl 0` | калон, хурд, ҳаҷми оддӣ (80–160%) |
 
 ## Proxy ва client certificate-и collection
@@ -394,8 +396,7 @@ brusso run users -r --bail --reporter-html report.html
   кушода мешавад, ва callback URL бояд `http://localhost:PORT/...` бошад.
 - Secret variable-ҳо дар `~/.config/brusso/secrets.json` **бе рамзгузорӣ**
   (permission 0600) нигоҳ дошта мешаванд.
-- Тартиб додани sidebar бо drag-and-drop ва tab-и global search дар чанд
-  collection нест (`Ctrl+K` танҳо дар collection-и ҷорӣ меҷӯяд).
+- Drag-and-drop дар sidebar танҳо дар дохили як collection кор мекунад.
 - Ранг, андоза, padding ва margin аз коди Bruno гирифта шудаанд, icon-ҳо
   Tabler (ҳамон маҷмӯае, ки Bruno дорад): `THIRD_PARTY_NOTICES.md`. Лекин UI
   бо GPUI сохта шудааст, на бо HTML, ва паҳлӯи Bruno-и кушода муқоиса

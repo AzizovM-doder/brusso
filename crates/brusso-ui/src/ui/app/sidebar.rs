@@ -5,8 +5,9 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui::{
-    div, prelude::FluentBuilder as _, uniform_list, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    div, prelude::FluentBuilder as _, uniform_list, AppContext as _, Context, DragMoveEvent,
+    Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
@@ -18,13 +19,58 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::{BrussoApp, Command, TabKey};
-use crate::collection::RowKind;
+use crate::collection::{Row, RowKind};
 use crate::ui::theme::{self, r};
 
 /// A line of Bruno's tree is 1.6 rem high.
 const ROW: f32 = 25.6;
 /// The step to the right for each folder, with its guide line.
 const INDENT: f32 = 16.;
+
+/// A line of the tree being dragged.
+#[derive(Clone)]
+pub(super) struct Dragged {
+    pub path: PathBuf,
+    pub name: String,
+    pub folder: bool,
+}
+
+/// What follows the mouse during a drag.
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(r(8.))
+            .py(r(2.))
+            .rounded(r(6.))
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
+            .text_color(cx.theme().popover_foreground)
+            .text_size(r(theme::SMALL))
+            .child(self.name.clone())
+    }
+}
+
+/// Where on a line the dragged one would land.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Zone {
+    Before,
+    Into,
+    After,
+}
+
+/// `at` is how far down the line the mouse is, from 0 to 1.
+fn zone(at: f32, dragged_folder: bool, folder: bool, root: bool) -> Zone {
+    match (root, folder, dragged_folder) {
+        (true, ..) | (false, true, false) => Zone::Into,
+        (false, true, true) if at < 0.25 => Zone::Before,
+        (false, true, true) if at > 0.75 => Zone::After,
+        (false, true, true) => Zone::Into,
+        (false, false, true) => Zone::Before,
+        (false, false, false) if at < 0.5 => Zone::Before,
+        (false, false, false) => Zone::After,
+    }
+}
 
 /// The colored method label.
 pub(super) fn badge(method: Option<&str>, broken: bool, dark: bool) -> gpui::Div {
@@ -189,6 +235,62 @@ impl BrussoApp {
             )
     }
 
+    /// Lets a line be picked up, and others be let go on it.
+    fn draggable(
+        &self,
+        line: gpui::Stateful<gpui::Div>,
+        row: &Row,
+        folder: bool,
+        root: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let accent = theme::hex(theme::colors(cx.theme().is_dark()).accent);
+        let shown = self
+            .drop_at
+            .as_ref()
+            .filter(|(path, _)| *path == row.path && cx.has_active_drag())
+            .map(|(_, zone)| *zone);
+        let (path, drop_path) = (row.path.clone(), row.path.clone());
+        line.map(|line| match shown {
+            Some(Zone::Before) => line.border_t_2().border_color(accent),
+            Some(Zone::After) => line.border_b_2().border_color(accent),
+            Some(Zone::Into) => line.bg(accent.opacity(0.18)),
+            None => line,
+        })
+        .when(!root, |line| {
+            let dragged = Dragged {
+                path: row.path.clone(),
+                name: row.name.clone(),
+                folder,
+            };
+            line.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+        })
+        .on_drag_move(
+            cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
+                let (bounds, at) = (event.bounds, event.event.position);
+                if !bounds.contains(&at) {
+                    return;
+                }
+                let dragged = event.drag(cx);
+                let down = f32::from(at.y - bounds.origin.y) / f32::from(bounds.size.height);
+                let found = (dragged.path != path)
+                    .then(|| (path.clone(), zone(down, dragged.folder, folder, root)));
+                if this.drop_at != found {
+                    this.drop_at = found;
+                    cx.notify();
+                }
+            }),
+        )
+        .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
+            if let Some((path, zone)) = this.drop_at.take() {
+                if path == drop_path {
+                    this.move_dragged(dragged, &path, zone, window, cx);
+                }
+            }
+            cx.notify();
+        }))
+    }
+
     fn tree_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let dark = cx.theme().is_dark();
         let muted = cx.theme().muted_foreground;
@@ -241,6 +343,7 @@ impl BrussoApp {
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.click_row(index, window, cx)),
                     )
+                    .map(|line| self.draggable(line, &row, folder, root, cx))
                     .context_menu(move |menu, _, _| {
                         Self::tree_menu(view.clone(), path.clone(), folder, root, menu)
                     })

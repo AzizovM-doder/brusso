@@ -414,9 +414,11 @@ struct Found {
     place: String,
     url: String,
     path: PathBuf,
+    /// The collection it is in.
+    root: PathBuf,
 }
 
-fn gather(items: &[Item], place: &str, out: &mut Vec<Found>) {
+fn gather(root: &std::path::Path, items: &[Item], place: &str, out: &mut Vec<Found>) {
     for item in items {
         match item {
             Item::Folder(folder) => {
@@ -425,7 +427,7 @@ fn gather(items: &[Item], place: &str, out: &mut Vec<Found>) {
                 } else {
                     format!("{place} / {}", folder.name)
                 };
-                gather(&folder.items, &place, out);
+                gather(root, &folder.items, &place, out);
             }
             Item::Request(request) => {
                 let url = collection::read_document(&request.path)
@@ -446,6 +448,7 @@ fn gather(items: &[Item], place: &str, out: &mut Vec<Found>) {
                     place: place.to_string(),
                     url,
                     path: request.path.clone(),
+                    root: root.to_path_buf(),
                 });
             }
         }
@@ -466,7 +469,6 @@ fn matches(found: &Found, query: &str) -> bool {
 }
 
 struct Search {
-    root: PathBuf,
     all: Vec<Found>,
     query: Entity<InputState>,
     open: Open,
@@ -498,7 +500,8 @@ impl Render for Search {
                 rows.child(div().text_color(muted).child("No request matches."))
             })
             .children(found.into_iter().enumerate().map(|(index, found)| {
-                let (open, root, path) = (self.open.clone(), self.root.clone(), found.path.clone());
+                let (open, root, path) =
+                    (self.open.clone(), found.root.clone(), found.path.clone());
                 h_flex()
                     .id(("result", index))
                     .gap_2()
@@ -534,11 +537,19 @@ impl Render for Search {
     }
 }
 
-pub fn search(collection: &Collection, open: Open, window: &mut Window, cx: &mut App) {
+/// Finds a request in any of the collections (Ctrl+K).
+pub fn search(collections: &[Collection], open: Open, window: &mut Window, cx: &mut App) {
     let mut all = Vec::new();
-    gather(&collection.items, "", &mut all);
+    for collection in collections {
+        // With several collections, each line says which one it is in.
+        let place = if collections.len() > 1 {
+            collection.name.as_str()
+        } else {
+            ""
+        };
+        gather(&collection.root, &collection.items, place, &mut all);
+    }
     let query = cx.new(|cx| InputState::new(window, cx).placeholder("Name, method, folder or URL"));
-    let root = collection.root.clone();
     let view = cx.new(|cx| {
         cx.subscribe_in(
             &query,
@@ -547,9 +558,9 @@ pub fn search(collection: &Collection, open: Open, window: &mut Window, cx: &mut
                 InputEvent::Change => cx.notify(),
                 InputEvent::PressEnter { .. } if window.has_active_dialog(cx) => {
                     if let Some(first) = this.found(cx).first() {
-                        let path = first.path.clone();
+                        let (root, path) = (first.root.clone(), first.path.clone());
                         window.close_dialog(cx);
-                        (this.open)(this.root.clone(), path, window, cx);
+                        (this.open)(root, path, window, cx);
                     }
                 }
                 _ => {}
@@ -557,7 +568,6 @@ pub fn search(collection: &Collection, open: Open, window: &mut Window, cx: &mut
         )
         .detach();
         Search {
-            root,
             all,
             query: query.clone(),
             open,
@@ -581,6 +591,7 @@ mod tests {
             place: "Users".into(),
             url: "{{baseUrl}}/users".into(),
             path: PathBuf::new(),
+            root: PathBuf::new(),
         };
         assert!(matches(&found, ""));
         assert!(matches(&found, "get base"));

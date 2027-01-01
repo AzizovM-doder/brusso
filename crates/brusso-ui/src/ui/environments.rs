@@ -418,6 +418,12 @@ impl EnvEditor {
                         if !copy && session.env_name.as_ref() == Some(&name) {
                             session.env_name = Some(made.clone());
                         }
+                        // The choice remembered for the collection follows.
+                        let chosen = session.settings.environments.get_mut(&root);
+                        if let Some(chosen) = chosen.filter(|c| !copy && **c == name) {
+                            *chosen = made.clone();
+                            let _ = session.store.save_settings(&session.settings);
+                        }
                         session.load_globals();
                     });
                 })

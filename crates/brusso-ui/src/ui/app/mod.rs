@@ -91,6 +91,8 @@ pub struct BrussoApp {
     mocks: HashMap<PathBuf, Entity<mock::MockView>>,
     message: Option<String>,
     search_open: bool,
+    /// Where a dragged line of the tree would land.
+    drop_at: Option<(PathBuf, sidebar::Zone)>,
     /// Files whose tabs were closed, newest last.
     closed: Vec<(PathBuf, FileKind)>,
     _subscriptions: Vec<Subscription>,
@@ -320,6 +322,7 @@ impl BrussoApp {
             mocks: HashMap::new(),
             message,
             search_open: false,
+            drop_at: None,
             closed: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -1244,6 +1247,73 @@ impl BrussoApp {
         }
     }
 
+    /// Moves what was dragged in the tree to where it was let go.
+    fn move_dragged(
+        &mut self,
+        dragged: &sidebar::Dragged,
+        onto: &Path,
+        zone: sidebar::Zone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.root_of(&dragged.path) else {
+            return;
+        };
+        if self.root_of(onto).as_deref() != Some(root.as_path()) {
+            self.message = Some("Items can only be moved inside their collection.".to_string());
+            cx.notify();
+            return;
+        }
+        // The move renumbers files next to it, which would clash with edits.
+        if self.edited_under(&root, cx) {
+            self.message = Some("Save or close the edited tabs first.".to_string());
+            cx.notify();
+            return;
+        }
+        if !self.activate(&root, cx) {
+            return;
+        }
+        let open: Vec<(PathBuf, FileKind)> = self
+            .panels
+            .values()
+            .map(|panel| panel.read(cx))
+            .filter(|panel| panel.path().starts_with(&dragged.path))
+            .map(|panel| (panel.path().to_path_buf(), panel.kind()))
+            .collect();
+        let active = self.active.clone();
+        let drop = match zone {
+            sidebar::Zone::Into => edit::Drop::Into(onto),
+            sidebar::Zone::Before => edit::Drop::Before(onto),
+            sidebar::Zone::After => edit::Drop::After(onto),
+        };
+        let unfolded = dragged.folder && !self.collapsed.contains(&dragged.path);
+        match edit::move_item(&root, &dragged.path, drop) {
+            Ok(target) => {
+                self.close_under(&dragged.path, cx);
+                self.report(Ok(()), cx);
+                if unfolded {
+                    self.set_open(target.clone(), true, cx);
+                }
+                self.files_changed(window, cx);
+                let moved = |path: &Path| match path.strip_prefix(&dragged.path) {
+                    Ok(rest) if rest.as_os_str().is_empty() => target.clone(),
+                    Ok(rest) => target.join(rest),
+                    Err(_) => path.to_path_buf(),
+                };
+                for (path, kind) in open {
+                    self.open_file(moved(&path), kind, window, cx);
+                }
+                match active {
+                    Some(TabKey::File(path)) => self.show(TabKey::File(moved(&path)), cx),
+                    Some(tab) => self.show(tab, cx),
+                    None => {}
+                }
+                self.refresh_rows(cx);
+            }
+            Err(error) => self.report(Err(error), cx),
+        }
+    }
+
     fn report(&mut self, result: std::io::Result<()>, cx: &mut Context<Self>) {
         self.message = result.err().map(|e| e.to_string());
         self.refresh(cx);
@@ -1517,12 +1587,11 @@ impl BrussoApp {
 
     fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.opener(cx);
-        match &self.collection {
-            Some(collection) => tools::search(collection, open, window, cx),
-            None => {
-                self.message = Some("Open a collection first.".to_string());
-                cx.notify();
-            }
+        if self.collections.is_empty() {
+            self.message = Some("Open a collection first.".to_string());
+            cx.notify();
+        } else {
+            tools::search(&self.collections, open, window, cx);
         }
     }
 

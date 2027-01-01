@@ -432,6 +432,130 @@ pub fn delete(root: &Path, path: &Path) -> io::Result<()> {
     }
 }
 
+/// Where a dragged item is let go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drop<'a> {
+    /// At the end of a folder, or of the collection.
+    Into(&'a Path),
+    /// Before or after a request or a folder.
+    Before(&'a Path),
+    After(&'a Path),
+}
+
+/// Moves a request or a folder to where it was dropped and numbers its new
+/// neighbours (`seq`) to match, as Bruno does. Returns where it is now.
+/// `root` is the collection, which holds both ends.
+pub fn move_item(root: &Path, source: &Path, drop: Drop<'_>) -> io::Result<PathBuf> {
+    let (folder, anchor) = match drop {
+        Drop::Into(folder) => (folder.to_path_buf(), None),
+        Drop::Before(other) | Drop::After(other) => {
+            if other == source {
+                return Ok(source.to_path_buf());
+            }
+            let parent = other
+                .parent()
+                .ok_or_else(|| io::Error::other("nowhere to move to"))?;
+            (parent.to_path_buf(), Some(other))
+        }
+    };
+    let top = root.canonicalize()?;
+    let from = source.canonicalize()?;
+    let to = folder.canonicalize()?;
+    if from == top || !from.starts_with(&top) || !to.starts_with(&top) {
+        return Err(io::Error::other("not inside the collection"));
+    }
+    let is_folder = source.is_dir();
+    if is_folder && to.starts_with(&from) {
+        return Err(io::Error::other("a folder cannot go inside itself"));
+    }
+    let name = source
+        .file_name()
+        .ok_or_else(|| io::Error::other("nothing to move"))?;
+    let target = folder.join(name);
+    let moves = from.parent() != Some(to.as_path());
+    if moves && target.symlink_metadata().is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "the folder already has something with this name",
+        ));
+    }
+    if moves {
+        fs::rename(source, &target)?;
+    }
+
+    // The neighbours of the same kind, in the order they are shown.
+    let collection = collection::Collection::open(root)?;
+    let mut order: Vec<PathBuf> = children(&collection.items, root, &folder)
+        .into_iter()
+        .filter(|(_, folder)| *folder == is_folder)
+        .map(|(path, _)| path)
+        .filter(|path| path.file_name() != Some(name))
+        .collect();
+    let at = anchor
+        .and_then(|anchor| {
+            order
+                .iter()
+                .position(|path| path.file_name() == anchor.file_name())
+        })
+        .map(|at| match drop {
+            Drop::After(_) => at + 1,
+            _ => at,
+        })
+        .unwrap_or(match drop {
+            // A request dropped beside a folder comes first among requests;
+            // a folder dropped beside a request comes last among folders.
+            Drop::Before(other) | Drop::After(other) if other.is_dir() && !is_folder => 0,
+            _ => order.len(),
+        });
+    order.insert(at, target.clone());
+    for (number, path) in order.iter().enumerate() {
+        set_seq(path, is_folder, number + 1)?;
+    }
+    Ok(target)
+}
+
+/// What `folder` holds, as paths with whether each is a folder.
+fn children(items: &[collection::Item], at: &Path, folder: &Path) -> Vec<(PathBuf, bool)> {
+    if at == folder {
+        return items
+            .iter()
+            .map(|item| match item {
+                collection::Item::Folder(f) => (f.path.clone(), true),
+                collection::Item::Request(r) => (r.path.clone(), false),
+            })
+            .collect();
+    }
+    items
+        .iter()
+        .filter_map(|item| match item {
+            collection::Item::Folder(f) if folder.starts_with(&f.path) => {
+                Some(children(&f.items, &f.path, folder))
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+fn set_seq(path: &Path, folder: bool, seq: usize) -> io::Result<()> {
+    let file = if folder {
+        settings_file(path, false)?
+    } else {
+        path.to_path_buf()
+    };
+    // A file that cannot be read keeps its place.
+    let Ok((source, mut document)) = read_source(&file) else {
+        return Ok(());
+    };
+    let seq = seq.to_string();
+    if document.get("meta", "seq") == Some(seq.as_str()) {
+        return Ok(());
+    }
+    draft::set_field(&mut document, "meta", "seq", &seq);
+    save::save(&file, &document, &source, false).map_err(io::Error::other)?;
+    Ok(())
+}
+
 pub fn environment_file(root: &Path, name: &str) -> io::Result<PathBuf> {
     let extension = Format::of_collection(root).extension();
     Ok(root
