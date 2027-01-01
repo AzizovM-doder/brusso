@@ -5,6 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
+mod complete;
+
+pub use complete::{suggest, Kind, Suggestion};
+
 /// Asks a server for the parts of its schema that [`Schema`] keeps.
 pub const INTROSPECTION: &str = "query IntrospectionQuery {
   __schema {
@@ -231,6 +235,32 @@ impl Schema {
 
     pub fn fields(&self, name: &str) -> &[Field] {
         self.types.get(name).map_or(&[], |t| &t.fields)
+    }
+
+    /// The values of an enum.
+    fn values(&self, name: &str) -> &[String] {
+        self.types.get(name).map_or(&[], |t| &t.values)
+    }
+
+    fn input_fields(&self, name: &str) -> &[Argument] {
+        self.types.get(name).map_or(&[], |t| &t.input_fields)
+    }
+
+    /// The types a fragment can be on.
+    fn composite(&self) -> impl Iterator<Item = &str> {
+        self.names(&["OBJECT", "INTERFACE", "UNION"])
+    }
+
+    /// The types a variable can have.
+    fn inputs(&self) -> impl Iterator<Item = &str> {
+        self.names(&["SCALAR", "ENUM", "INPUT_OBJECT"])
+    }
+
+    fn names(&self, kinds: &'static [&str]) -> impl Iterator<Item = &str> {
+        self.types
+            .iter()
+            .filter(|(name, t)| !name.starts_with("__") && kinds.contains(&t.kind.as_str()))
+            .map(|(name, _)| name.as_str())
     }
 
     /// The object types a union or interface can be.

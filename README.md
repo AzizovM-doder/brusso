@@ -151,8 +151,10 @@ History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳаст
   introspection хонда мешавад; field, argument ва union-ҳоро интихоб мекунед,
   query ва variables сохта мешаванд (**Use this query** матни пештараро иваз
   мекунад). Қимати variables холӣ ё намунавӣ аст, онро худатон пур кунед.
-  Ҳанӯз нест: автопурракунӣ дар editor, ҷустуҷӯ дар schema. Бо server-и
-  санҷишӣ санҷида шуд, на бо server-и GraphQL-и ҳақиқӣ.
+  Баъди хонда шудани schema editor-и query field, argument, қимати enum,
+  variable ва type-ро пешниҳод мекунад (ҳангоми навиштан ё **Ctrl+Space**).
+  Ҳанӯз нест: ҷустуҷӯ дар schema, санҷиши хатоҳои query дар editor. Бо
+  server-и санҷишӣ санҷида шуд, на бо server-и GraphQL-и ҳақиқӣ.
 
 **Барнома**
 
@@ -414,7 +416,6 @@ brusso run users -r --bail --reporter-html report.html
 
 - Vault Cloud, Google Cloud ва 1Password secret-ҳо; autocomplete-и AI;
   rule-ҳои mock; App дар дохили барнома.
-- Автопурракунӣ дар editor-и GraphQL.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
 

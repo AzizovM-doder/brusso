@@ -37,6 +37,7 @@ use gpui_kit_assets::IconName;
 
 use brusso_http::{Response, StreamEvent};
 
+mod complete;
 mod socket;
 
 use super::{
@@ -203,6 +204,8 @@ pub struct RequestPanel {
     live: Option<Live>,
     /// The schema of a GraphQL server, by the address it was read from.
     schema: Option<(String, std::rc::Rc<Schema>)>,
+    /// Completion in the query editor, which the schema is handed to.
+    completion: complete::GraphqlCompletion,
     /// Set while the schema is being asked for.
     schema_loading: Option<Task<()>>,
     /// Set for a WebSocket request, which has its own form.
@@ -605,6 +608,13 @@ impl RequestPanel {
                 (editor.clone(), marks)
             })
             .into();
+        let completion = complete::GraphqlCompletion {
+            variables: known.clone(),
+            ..Default::default()
+        };
+        graphql.update(cx, |state, _| {
+            state.lsp_mut().completion_provider = Some(std::rc::Rc::new(completion.clone()));
+        });
         // Another environment changes what the names stand for.
         subs.push(cx.observe(&session, |_, _, cx| cx.notify()));
         let grpc = brusso_run::protocols::is_grpc(&doc);
@@ -654,6 +664,7 @@ impl RequestPanel {
             live: None,
             socket,
             schema: None,
+            completion,
             schema_loading: None,
             response_body,
             response_view: ResponseView::Pretty,
@@ -1220,7 +1231,9 @@ impl RequestPanel {
                 this.schema_loading = None;
                 match schema {
                     Ok(schema) => {
-                        this.schema = Some((url, std::rc::Rc::new(schema)));
+                        let schema = std::rc::Rc::new(schema);
+                        this.completion.schema.replace(Some(schema.clone()));
+                        this.schema = Some((url, schema));
                         this.show_schema(false, window, cx);
                     }
                     Err(error) => problem(this, error, cx),

@@ -1,4 +1,4 @@
-use brusso_run::graphql::{build, Operation, Picked, Schema};
+use brusso_run::graphql::{build, suggest, Operation, Picked, Schema};
 
 fn schema() -> Schema {
     Schema::parse(include_str!("fixtures/introspection.json")).unwrap()
@@ -129,4 +129,54 @@ fn builds_unions_mutations_and_repeated_argument_names() {
         build(&schema(), Operation::Subscription, &picked(&["x"])).0,
         ""
     );
+}
+
+/// The suggestions where `|` stands.
+fn suggested(schema: &Schema, marked: &str) -> Vec<String> {
+    let offset = marked.find('|').unwrap();
+    let source = marked.replacen('|', "", 1);
+    let (_, found) = suggest(schema, &source, offset);
+    found.into_iter().map(|s| s.text).collect()
+}
+
+#[test]
+fn suggests_what_fits_at_the_cursor() {
+    let schema = schema();
+    let at = |marked: &str| suggested(&schema, marked);
+    assert_eq!(at("qu|"), ["query"]);
+    assert_eq!(at("query { ver|"), ["version"]);
+    assert_eq!(
+        at("{ user(id: \"{\") { na| } }"),
+        ["name", "oldName", "__typename"]
+    );
+    // An alias does not change which field's type is entered.
+    assert_eq!(at("{ me: user(id: 1) { posts { ti| } } }"), ["title"]);
+    assert_eq!(
+        at("{ user(id: 1) { friend { na| } posts } ver }")[0],
+        "name"
+    );
+    assert_eq!(at("{ user(id: 1) { id } ver| }"), ["version"]);
+    assert_eq!(at("{ user(id: 1) { posts(fi|) } }"), ["first"]);
+    assert_eq!(at("{ user(id: 1) { posts(first: 2, |) } }"), ["tag"]);
+    assert_eq!(at("{ users(role: ADM|) { id } }"), ["ADMIN"]);
+    assert_eq!(at("query Q($r: Role, $n: Int) { users(role: $|) }"), ["$r"]);
+    assert_eq!(at("mutation { createUser(notify: |) }"), ["true", "false"]);
+    assert_eq!(at("mutation { createUser(input: { ro|"), ["role"]);
+    assert_eq!(
+        at("mutation { createUser(input: {name: \"a\", role: M|"),
+        ["MEMBER", "ADMIN"]
+    );
+    assert_eq!(at("query ($u: Us|"), ["UserInput"]);
+    assert_eq!(at("{ search(text: \"a\") { ... on Po|"), ["Post"]);
+    assert_eq!(at("{ search(text: \"a\") { ... on Post { ti|"), ["title"]);
+    assert_eq!(at("fragment F on User { ro| }"), ["role"]);
+    assert_eq!(
+        at("{ user(id: 1) { ...F| } } fragment Fields on User { id }"),
+        ["Fields"]
+    );
+    assert_eq!(at("{ version @|"), ["@include", "@skip"]);
+    assert_eq!(at("{ version @skip(i|"), ["if"]);
+    // Nothing inside a string or a comment.
+    assert!(at("{ search(text: \"ve|").is_empty());
+    assert!(at("{ # ve|").is_empty());
 }
