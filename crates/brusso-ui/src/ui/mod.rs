@@ -113,6 +113,7 @@ pub fn run(collection: Option<PathBuf>) {
         .with_assets(icons::Icons)
         .run(move |cx| {
             gpui_component::init(cx);
+            theme::load_fonts(cx);
             theme::apply(false, 100, cx);
             cx.bind_keys(key_bindings());
             cx.on_window_closed(|cx, _| {

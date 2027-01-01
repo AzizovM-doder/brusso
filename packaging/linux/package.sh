@@ -22,6 +22,7 @@ install -Dm755 "$binary" "$stage/usr/bin/brusso"
 install -Dm644 "$root/packaging/linux/brusso.desktop" "$stage/usr/share/applications/brusso.desktop"
 install -Dm644 "$root/packaging/brusso.svg" "$stage/usr/share/icons/hicolor/scalable/apps/brusso.svg"
 install -Dm644 "$root/THIRD_PARTY_NOTICES.md" "$stage/usr/share/doc/brusso/THIRD_PARTY_NOTICES.md"
+install -Dm644 "$root/crates/brusso-ui/assets/fonts/OFL.txt" "$stage/usr/share/doc/brusso/Inter-OFL.txt"
 for licence in "$root"/crates/brusso-script/vendor/*.LICENSE; do
     install -Dm644 "$licence" "$stage/usr/share/doc/brusso/$(basename "$licence")"
 done
@@ -42,7 +43,7 @@ Architecture: amd64
 Maintainer: AzizovM-doder <AzizovM-doder@users.noreply.github.com>
 Installed-Size: $(du -ks "$stage" | cut -f1)
 Depends: $linked, libvulkan1, libwayland-client0, libxkbcommon-x11-0
-Recommends: mesa-vulkan-drivers, xdg-desktop-portal, git, fonts-inter
+Recommends: mesa-vulkan-drivers, xdg-desktop-portal, git
 Section: devel
 Priority: optional
 Homepage: https://github.com/AzizovM-doder/brusso
@@ -69,7 +70,6 @@ Requires:   libxkbcommon-x11.so.0()(64bit)
 Recommends: mesa-vulkan-drivers
 Recommends: xdg-desktop-portal
 Recommends: git
-Recommends: rsms-inter-fonts
 
 %description
 A native desktop API client that reads and writes Bruno collections.

@@ -30,3 +30,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Inter
+
+The window's typeface, Inter, is built into the program, unmodified. Copyright
+2016-2023 The Inter Project Authors, SIL Open Font License 1.1: see
+`crates/brusso-ui/assets/fonts/OFL.txt` (installed as `Inter-OFL.txt`).

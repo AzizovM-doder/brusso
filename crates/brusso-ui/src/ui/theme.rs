@@ -8,6 +8,26 @@ use brusso_run::config::ZOOM;
 use gpui::{rems, rgb, App, Hsla, Rems};
 use gpui_component::{Theme, ThemeMode};
 
+/// Inter, Bruno's typeface, built into the program so that it does not depend
+/// on what is installed. SIL Open Font License, see `assets/fonts/OFL.txt`.
+const FONTS: [&[u8]; 5] = [
+    include_bytes!("../../assets/fonts/Inter-Regular.otf"),
+    include_bytes!("../../assets/fonts/Inter-Italic.otf"),
+    include_bytes!("../../assets/fonts/Inter-Medium.otf"),
+    include_bytes!("../../assets/fonts/Inter-SemiBold.otf"),
+    include_bytes!("../../assets/fonts/Inter-Bold.otf"),
+];
+const FONT: &str = "Inter";
+
+/// Makes the built-in fonts known to the text system. Call once, before
+/// [`apply`].
+pub fn load_fonts(cx: &mut App) {
+    let fonts = FONTS.map(std::borrow::Cow::Borrowed).to_vec();
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
+        eprintln!("brusso: cannot load the built-in font: {error}");
+    }
+}
+
 /// A length from Bruno's style sheets, given in CSS pixels. Bruno's root font
 /// is 16 px, and so is ours, so the zoom setting scales everything together.
 pub fn r(css: f32) -> Rems {
@@ -167,20 +187,12 @@ pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
     Theme::change(mode, None, cx);
     let p = colors(dark);
     let c = hex;
-    // Bruno's font, where it is installed; the system's otherwise.
-    let inter = cx
-        .text_system()
-        .all_font_names()
-        .iter()
-        .any(|name| name == "Inter");
     Theme::update(cx, |theme| {
         // One rem is 16 CSS pixels, as in Bruno.
         let scale = zoom.clamp(ZOOM.0, ZOOM.1) as f32 / 100.;
         theme.font_size = gpui::px(16. * scale);
         theme.mono_font_size = gpui::px(TEXT * scale);
-        if inter {
-            theme.font_family = "Inter".into();
-        }
+        theme.font_family = FONT.into();
         theme.radius = gpui::px(6.);
         theme.radius_lg = gpui::px(8.);
         theme.shadow = false;
@@ -270,6 +282,13 @@ pub fn status_color(status: u16, dark: bool) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn built_in_fonts_are_opentype_files() {
+        for font in FONTS {
+            assert_eq!(&font[..4], b"OTTO");
+        }
+    }
 
     #[test]
     fn syntax_colors_are_understood() {
