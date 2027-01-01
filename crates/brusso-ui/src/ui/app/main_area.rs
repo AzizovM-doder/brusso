@@ -152,6 +152,7 @@ impl BrussoApp {
                         .is_some_and(|e| e.read(cx).is_edited()),
                 ),
                 TabKey::Runner => (None, "Runner".to_string(), false),
+                TabKey::Preferences => (None, "Preferences".to_string(), false),
                 TabKey::App(path) => match self.apps.get(path) {
                     Some(app) => {
                         let app = app.read(cx);
@@ -276,7 +277,7 @@ impl BrussoApp {
 
     pub(super) fn main_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // With no tab at all Bruno shows only its start page.
-        if self.collection.is_none() || self.tabs.is_empty() {
+        if self.tabs.is_empty() {
             return v_flex().size_full().child(self.start_page(cx));
         }
         let content = match &self.active {
@@ -286,12 +287,18 @@ impl BrussoApp {
                 .as_ref()
                 .map(|e| e.clone().into_any_element()),
             Some(TabKey::Runner) => self.runner.as_ref().map(|r| r.clone().into_any_element()),
+            Some(TabKey::Preferences) => self
+                .preferences
+                .as_ref()
+                .map(|p| p.clone().into_any_element()),
             Some(TabKey::App(path)) => self.apps.get(path).map(|a| a.clone().into_any_element()),
             None => None,
         };
         v_flex()
             .size_full()
-            .child(self.collection_bar(cx))
+            .when(self.collection.is_some(), |this| {
+                this.child(self.collection_bar(cx))
+            })
             .child(self.tab_bar(cx))
             .child(match content {
                 Some(content) => div().flex_1().min_h_0().child(content),

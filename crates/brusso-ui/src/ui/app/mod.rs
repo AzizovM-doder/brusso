@@ -48,6 +48,7 @@ enum TabKey {
     File(PathBuf),
     Environments,
     Runner,
+    Preferences,
     /// The code of an App, of a request or of its own.
     App(PathBuf),
 }
@@ -95,6 +96,7 @@ pub struct BrussoApp {
     active: Option<TabKey>,
     environments: Option<Entity<EnvEditor>>,
     runner: Option<Entity<RunView>>,
+    preferences: Option<Entity<settings::Preferences>>,
     /// Kept while their tab is open.
     apps: HashMap<PathBuf, Entity<AppView>>,
     /// The mock server window of each collection it was opened for.
@@ -351,6 +353,7 @@ impl BrussoApp {
             active: None,
             environments: None,
             runner: None,
+            preferences: None,
             apps: HashMap::new(),
             mocks: HashMap::new(),
             message,
@@ -1261,6 +1264,12 @@ impl BrussoApp {
             }
             TabKey::Environments => self.environments = None,
             TabKey::Runner => self.runner = None,
+            TabKey::Preferences => {
+                // A line that was typed in and not left is kept too.
+                if let Some(view) = self.preferences.take() {
+                    view.update(cx, |view, cx| view.apply(cx));
+                }
+            }
             TabKey::App(path) => {
                 self.apps.remove(path);
             }
@@ -1293,7 +1302,7 @@ impl BrussoApp {
                 .environments
                 .as_ref()
                 .is_some_and(|e| e.read(cx).is_edited()),
-            TabKey::Runner => false,
+            TabKey::Runner | TabKey::Preferences => false,
             TabKey::App(path) => self
                 .apps
                 .get(path)
@@ -1751,13 +1760,22 @@ impl BrussoApp {
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.entity();
-        settings::open(self.session.clone(), window, cx, move |problem, cx| {
-            view.update(cx, |this, cx| {
-                this.message = Some(problem);
-                cx.notify();
-            })
-        });
+        if self.preferences.is_none() {
+            let session = self.session.clone();
+            let view = cx.new(|cx| settings::Preferences::new(session, window, cx));
+            cx.observe(&view, |_, _, cx| cx.notify()).detach();
+            cx.subscribe_in(
+                &view,
+                window,
+                |this, _, _: &settings::Restyle, window, cx| {
+                    this.restyle(window, cx);
+                    cx.refresh_windows();
+                },
+            )
+            .detach();
+            self.preferences = Some(view);
+        }
+        self.show(TabKey::Preferences, cx);
     }
 
     fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {

@@ -47,6 +47,7 @@ macro_rules! tabler {
 
 tabler![
     "app-window",
+    "keyboard",
     "dots-vertical",
     "checks",
     "lock",

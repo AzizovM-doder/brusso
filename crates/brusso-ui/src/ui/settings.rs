@@ -1,57 +1,147 @@
-//! The application's settings dialog.
+//! Bruno's Preferences, in a tab: a list of sections on the left and the
+//! chosen one beside it. Every change is kept as it is made.
 
-use crate::ui::bruno::BrunoDialog as _;
+use brusso_run::config::{ThemeChoice, ZOOM};
 use gpui::{
-    div, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Window,
+    div, prelude::FluentBuilder as _, AppContext as _, Context, Entity, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
+    button::Button,
     checkbox::Checkbox,
-    dialog::DialogFooter,
     h_flex,
-    input::{Input, InputState},
-    v_flex, ActiveTheme as _, Sizable as _, WindowExt as _,
+    input::{Input, InputEvent, InputState},
+    v_flex, ActiveTheme as _, Disableable as _, Sizable as _,
 };
 
-use super::session::Session;
+use super::{
+    icons::icon,
+    session::Session,
+    theme::{self, r},
+};
 
-struct Form {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    General,
+    Themes,
+    Display,
+    Proxy,
+    Keybindings,
+    Support,
+}
+
+const SECTIONS: [(Section, &str, &str); 6] = [
+    (Section::General, "settings", "General"),
+    (Section::Themes, "palette", "Themes"),
+    (Section::Display, "app-window", "Display"),
+    (Section::Proxy, "user", "Proxy"),
+    (Section::Keybindings, "keyboard", "Keybindings"),
+    (Section::Support, "info-circle", "Support"),
+];
+
+/// What the keys do. The same list is bound in `ui/mod.rs`.
+const KEYS: [(&str, &str); 14] = [
+    ("Send request", "Ctrl + Enter"),
+    ("Save", "Ctrl + S"),
+    ("Save all", "Ctrl + Shift + S"),
+    ("New request", "Ctrl + N"),
+    ("Close tab", "Ctrl + W"),
+    ("Close all tabs", "Ctrl + Shift + W"),
+    ("Reopen closed tab", "Ctrl + Shift + T"),
+    ("Next tab", "Ctrl + Tab"),
+    ("Search collections", "Ctrl + F"),
+    ("Search requests", "Ctrl + K"),
+    ("Edit environments", "Ctrl + E"),
+    ("Show or hide the sidebar", "Ctrl + \\"),
+    ("Response beside or below", "Ctrl + J"),
+    ("Zoom in, out, reset", "Ctrl + +, Ctrl + -, Ctrl + 0"),
+];
+
+/// Asks the window to apply the theme or the zoom again.
+pub struct Restyle;
+
+pub struct Preferences {
     session: Entity<Session>,
-    verify_tls: bool,
-    cookies: bool,
-    scripts: bool,
+    section: Section,
     timeout: Entity<InputState>,
     proxy: Entity<InputState>,
     delay: Entity<InputState>,
     ca_file: Entity<InputState>,
+    /// Why the last change could not be applied.
+    problem: Option<String>,
+    _subscriptions: Vec<Subscription>,
 }
 
-impl Form {
-    /// Stores what the form shows. Cookies and tokens start over only if a
+impl EventEmitter<Restyle> for Preferences {}
+
+impl Preferences {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = session.read(cx).settings.clone();
+        let mut input = |value: String, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).default_value(value))
+        };
+        let timeout = input(settings.timeout_ms.to_string(), cx);
+        let proxy = input(settings.proxy.clone(), cx);
+        let delay = input(settings.runner_delay_ms.to_string(), cx);
+        let ca_file = input(settings.ca_file.clone(), cx);
+        // A half-typed number or address is not worth applying: leaving the
+        // line or pressing Enter is.
+        let subscriptions = [&timeout, &proxy, &delay, &ca_file]
+            .map(|input| {
+                cx.subscribe(input, |this: &mut Self, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.apply(cx);
+                    }
+                })
+            })
+            .into();
+        Preferences {
+            session,
+            section: Section::General,
+            timeout,
+            proxy,
+            delay,
+            ca_file,
+            problem: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Stores what the lines show. Cookies and tokens start over only if a
     /// network setting changed.
-    fn apply(&self, cx: &mut App) -> Option<String> {
+    pub fn apply(&mut self, cx: &mut Context<Self>) {
         let number =
             |input: &Entity<InputState>| input.read(cx).value().trim().parse().unwrap_or(0);
         let timeout_ms = number(&self.timeout);
         let runner_delay_ms = number(&self.delay);
         let proxy = self.proxy.read(cx).value().trim().to_string();
         let ca_file = self.ca_file.read(cx).value().trim().to_string();
-        let (verify_tls, cookies, scripts) = (self.verify_tls, self.cookies, self.scripts);
-        self.session.update(cx, |session, cx| {
-            let network = session.settings.verify_tls != verify_tls
-                || session.settings.cookies != cookies
-                || session.settings.proxy != proxy
-                || session.settings.ca_file != ca_file;
-            let settings = &mut session.settings;
-            settings.verify_tls = verify_tls;
-            settings.cookies = cookies;
-            settings.scripts = scripts;
+        self.change(cx, |settings| {
             settings.timeout_ms = timeout_ms;
             settings.runner_delay_ms = runner_delay_ms;
             settings.proxy = proxy;
             settings.ca_file = ca_file;
-            if network {
+        });
+    }
+
+    fn change(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut brusso_run::config::Settings),
+    ) {
+        self.problem = self.session.update(cx, |session, cx| {
+            let before = session.settings.clone();
+            edit(&mut session.settings);
+            let settings = &session.settings;
+            if *settings == before {
+                return None;
+            }
+            if settings.verify_tls != before.verify_tls
+                || settings.cookies != before.cookies
+                || settings.proxy != before.proxy
+                || settings.ca_file != before.ca_file
+            {
                 session.rebuild_client();
             }
             cx.notify();
@@ -60,70 +150,62 @@ impl Form {
                 .client_error
                 .clone()
                 .or_else(|| saved.err().map(|e| format!("settings not saved: {e}")))
-        })
+        });
+        cx.notify();
     }
-}
 
-impl Render for Form {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let check = |id: &'static str,
-                     label: &'static str,
-                     value: bool,
-                     set: fn(&mut Form, bool),
-                     cx: &mut Context<Self>| {
-            Checkbox::new(id)
-                .label(label)
-                .checked(value)
-                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                    set(this, *checked);
-                    cx.notify();
-                }))
-        };
-        let text = |label: &'static str, input: &Entity<InputState>| {
-            v_flex()
-                .gap_1()
-                .child(div().text_color(muted).child(label))
-                .child(Input::new(input).small())
-        };
+    fn check(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        value: bool,
+        set: fn(&mut brusso_run::config::Settings, bool),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        Checkbox::new(id)
+            .label(label)
+            .checked(value)
+            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                let checked = *checked;
+                this.change(cx, |settings| set(settings, checked));
+            }))
+    }
+
+    fn general(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = self.session.read(cx).settings.clone();
         v_flex()
-            .gap_3()
-            .child(check(
+            .gap(r(12.))
+            .child(self.check(
                 "verify-tls",
-                "Check server certificates (SSL/TLS)",
-                self.verify_tls,
-                |f, v| f.verify_tls = v,
+                "SSL/TLS Certificate Verification",
+                settings.verify_tls,
+                |s, v| s.verify_tls = v,
                 cx,
             ))
-            .child(check(
+            .child(self.check(
                 "cookies",
-                "Keep and send cookies",
-                self.cookies,
-                |f, v| f.cookies = v,
+                "Store and send cookies automatically",
+                settings.cookies,
+                |s, v| s.cookies = v,
                 cx,
             ))
-            .child(check(
+            .child(self.check(
                 "scripts",
                 "Run scripts, assertions and tests",
-                self.scripts,
-                |f, v| f.scripts = v,
+                settings.scripts,
+                |s, v| s.scripts = v,
                 cx,
             ))
-            .child(text("Request timeout in ms (0: no limit)", &self.timeout))
-            .child(text("Proxy URL (empty: the system's)", &self.proxy))
-            .child(text(
-                "Extra CA certificates, a PEM file (optional)",
+            .child(line("Request Timeout (ms)", &self.timeout, cx))
+            .child(line(
+                "Custom CA Certificate (a PEM file)",
                 &self.ca_file,
+                cx,
             ))
-            .child(text("Runner delay between requests in ms", &self.delay))
-            .child(
-                div()
-                    .text_color(muted)
-                    .child("Zoom: Ctrl +, Ctrl -, Ctrl 0. Response beside or below: Ctrl J."),
-            )
+            .child(line("Runner delay between requests (ms)", &self.delay, cx))
             .child(
                 h_flex()
-                    .gap_2()
+                    .gap(r(8.))
                     .child(
                         Button::new("clear-cookies")
                             .outline()
@@ -148,54 +230,233 @@ impl Render for Form {
                     ),
             )
     }
+
+    fn themes(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx.theme().is_dark());
+        let chosen = self.session.read(cx).settings.theme;
+        let choices = [
+            ("theme-light", "sun", "Light", ThemeChoice::Light),
+            ("theme-dark", "moon", "Dark", ThemeChoice::Dark),
+            (
+                "theme-system",
+                "device-desktop",
+                "System",
+                ThemeChoice::System,
+            ),
+        ];
+        h_flex()
+            .gap(r(8.))
+            .children(choices.map(|(id, name, label, choice)| {
+                let active = choice == chosen;
+                h_flex()
+                    .id(id)
+                    .px(r(12.))
+                    .py(r(6.))
+                    .gap(r(6.))
+                    .items_center()
+                    .cursor_pointer()
+                    .rounded(r(6.))
+                    .border_1()
+                    .border_color(theme::hex(if active {
+                        colors.accent
+                    } else {
+                        colors.border
+                    }))
+                    .when(active, |this| {
+                        this.text_color(theme::hex(colors.accent_text))
+                    })
+                    .child(icon(name).size(r(16.)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change(cx, |settings| settings.theme = choice);
+                        cx.emit(Restyle);
+                    }))
+            }))
+    }
+
+    fn display(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let zoom = self.session.read(cx).settings.zoom;
+        let step = |id: &'static str, label: &'static str, steps: i32, off: bool| {
+            Button::new(id)
+                .outline()
+                .small()
+                .label(label)
+                .disabled(off)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change(cx, |settings| settings.zoom = settings.zoomed(steps));
+                    cx.emit(Restyle);
+                }))
+        };
+        v_flex().gap(r(8.)).child("Zoom").child(
+            h_flex()
+                .gap(r(8.))
+                .items_center()
+                .child(step("zoom-out", "−", -1, zoom <= ZOOM.0))
+                .child(
+                    div()
+                        .w(r(56.))
+                        .text_center()
+                        .child(SharedString::from(format!("{zoom}%"))),
+                )
+                .child(step("zoom-in", "+", 1, zoom >= ZOOM.1))
+                .child(step("zoom-reset", "Reset", 0, zoom == 100)),
+        )
+    }
+
+    fn keybindings(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx.theme().is_dark());
+        let border = theme::hex(colors.table_border);
+        let row = |action: &'static str, keys: &'static str| {
+            h_flex()
+                .border_b_1()
+                .border_color(border)
+                .child(
+                    div()
+                        .w(r(240.))
+                        .px(r(10.))
+                        .py(r(6.))
+                        .border_r_1()
+                        .border_color(border)
+                        .child(action),
+                )
+                .child(div().flex_1().px(r(10.)).py(r(6.)).child(keys))
+        };
+        v_flex()
+            .max_w(r(520.))
+            .border_1()
+            .border_b_0()
+            .border_color(border)
+            .child(
+                row("Action", "Keys")
+                    .bg(theme::hex(colors.sidebar))
+                    .font_weight(FontWeight::MEDIUM),
+            )
+            .children(KEYS.map(|(action, keys)| row(action, keys)))
+    }
+
+    fn support(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx.theme().is_dark());
+        let link =
+            |id: &'static str, name: &'static str, label: &'static str, url: &'static str| {
+                h_flex()
+                    .id(id)
+                    .gap(r(8.))
+                    .items_center()
+                    .cursor_pointer()
+                    .text_color(theme::hex(colors.accent_text))
+                    .hover(|this| this.underline())
+                    .child(icon(name).size(r(16.)))
+                    .child(label)
+                    .on_click(move |_, _, cx| cx.open_url(url))
+            };
+        v_flex()
+            .gap(r(10.))
+            .child(link(
+                "support-docs",
+                "book",
+                "Documentation",
+                "https://github.com/AzizovM-doder/brusso#readme",
+            ))
+            .child(link(
+                "support-issue",
+                "github",
+                "Report an issue",
+                "https://github.com/AzizovM-doder/brusso/issues",
+            ))
+            .child(concat!("Brusso v", env!("CARGO_PKG_VERSION")))
+    }
 }
 
-/// Opens the dialog. `report` gets whatever could not be applied.
-pub fn open(
-    session: Entity<Session>,
-    window: &mut Window,
-    cx: &mut App,
-    report: impl Fn(String, &mut App) + 'static,
-) {
-    let settings = session.read(cx).settings.clone();
-    let mut input = |value: String| cx.new(|cx| InputState::new(window, cx).default_value(value));
-    let timeout = input(settings.timeout_ms.to_string());
-    let proxy = input(settings.proxy.clone());
-    let delay = input(settings.runner_delay_ms.to_string());
-    let ca_file = input(settings.ca_file.clone());
-    let form = cx.new(|_| Form {
-        session,
-        verify_tls: settings.verify_tls,
-        cookies: settings.cookies,
-        scripts: settings.scripts,
-        timeout,
-        proxy,
-        delay,
-        ca_file,
-    });
-    let report = std::rc::Rc::new(report);
-    window.open_dialog(cx, move |dialog, _, _| {
-        let (saved, report) = (form.clone(), report.clone());
-        dialog.bruno("Settings").child(form.clone()).footer(
-            DialogFooter::new()
+/// A named line of text.
+fn line(
+    label: &'static str,
+    input: &Entity<InputState>,
+    cx: &mut Context<Preferences>,
+) -> impl IntoElement {
+    v_flex()
+        .max_w(r(420.))
+        .gap(r(4.))
+        .child(div().text_color(cx.theme().muted_foreground).child(label))
+        .child(Input::new(input).small())
+}
+
+impl Render for Preferences {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx.theme().is_dark());
+        let section = self.section;
+        let list = v_flex()
+            .w(r(180.))
+            .flex_shrink_0()
+            .h_full()
+            .p(r(12.))
+            .gap(r(2.))
+            .children(SECTIONS.map(|(which, name, label)| {
+                let active = which == section;
+                h_flex()
+                    .id(label)
+                    .px(r(10.))
+                    .py(r(6.))
+                    .gap(r(8.))
+                    .items_center()
+                    .cursor_pointer()
+                    .rounded(r(4.))
+                    .text_color(theme::hex(if active {
+                        colors.foreground
+                    } else {
+                        colors.muted
+                    }))
+                    .when(active, |this| this.bg(theme::hex(colors.row_hover)))
+                    .child(icon(name).size(r(16.)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.section = which;
+                        cx.notify();
+                    }))
+            }));
+        let title = SECTIONS.iter().find(|s| s.0 == section).map_or("", |s| s.2);
+        let body = match section {
+            Section::General => self.general(cx).into_any_element(),
+            Section::Themes => self.themes(cx).into_any_element(),
+            Section::Display => self.display(cx).into_any_element(),
+            Section::Proxy => v_flex()
+                .gap(r(8.))
+                .child(line("Proxy URL (empty: the system's)", &self.proxy, cx))
                 .child(
-                    Button::new("cancel")
-                        .ghost()
-                        .label("Cancel")
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    div()
+                        .text_color(theme::hex(colors.muted))
+                        .child("A collection can set its own, under Proxy and certificates."),
                 )
-                .child(
-                    Button::new("save-settings")
-                        .primary()
-                        .label("Save")
-                        .on_click(move |_, window, cx| {
-                            window.close_dialog(cx);
-                            let problem = saved.update(cx, |form, cx| form.apply(cx));
-                            if let Some(problem) = problem {
-                                report(problem, cx);
-                            }
-                        }),
-                ),
-        )
-    });
+                .into_any_element(),
+            Section::Keybindings => self.keybindings(cx).into_any_element(),
+            Section::Support => self.support(cx).into_any_element(),
+        };
+        h_flex()
+            .size_full()
+            .items_start()
+            .text_size(r(theme::TEXT))
+            .child(list)
+            .child(
+                v_flex()
+                    .id("preferences-body")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .p(r(12.))
+                    .gap(r(12.))
+                    .child(
+                        div()
+                            .text_size(r(theme::SMALL))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::hex(colors.muted))
+                            .child(SharedString::from(title.to_uppercase())),
+                    )
+                    .children(self.problem.clone().map(|problem| {
+                        div()
+                            .text_color(theme::variable_color(false, cx.theme().is_dark()))
+                            .child(SharedString::from(problem))
+                    }))
+                    .child(body),
+            )
+    }
 }
