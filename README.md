@@ -319,7 +319,12 @@ Manager, 1Password. Environment-ро интихоб
   variable-ҳо фиристода намешаванд. Агар token-ро дастӣ дар body ё URL path
   навишта бошед, он меравад.
 - **Бо AI-и ҳақиқӣ санҷида нашудааст**, танҳо бо server-и қалбакӣ.
-- Ҳанӯз нест: autocomplete ҳангоми навиштан.
+- **Autocomplete** (мисли Bruno): дар Settings-и ҳамин равзана
+  **Suggest while typing…**-ро фаъол кунед (аввал хомӯш аст). Ҳангоми таваққуф
+  дар editor-и script ё tests матни хира пайдо мешавад, **Tab** қабул мекунад.
+  Модели пешфарз барои Anthropic `claude-haiku-5-5` аст. Ҳар дархост ба
+  ҳисоби калиди шумост. Хатоҳо намоиш дода намешаванд: калидро бо
+  **Generate** санҷед.
 
 ## `brusso run` (terminal ва CI)
 
@@ -422,8 +427,7 @@ brusso run users -r --bail --reporter-html report.html
 
 ## Ҳанӯз нест
 
-- Autocomplete-и AI;
-  rule-ҳои mock; App дар дохили барнома.
+- Rule-ҳои mock; App дар дохили барнома.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
 

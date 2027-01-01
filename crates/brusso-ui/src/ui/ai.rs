@@ -4,7 +4,7 @@
 use crate::ui::bruno;
 use crate::ui::bruno::BrunoDialog as _;
 use brusso_run::{
-    ai::{self, Ask, Kind, Settings, DEFAULT_MODEL, PROVIDERS},
+    ai::{self, Ask, Kind, Settings, AUTOCOMPLETE_MODEL, DEFAULT_MODEL, PROVIDERS},
     report::ReportOptions,
 };
 use gpui::{
@@ -16,7 +16,7 @@ use gpui_component::{
     checkbox::Checkbox,
     dialog::DialogFooter,
     h_flex,
-    input::{Editor, EditorState, Input, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     menu::DropdownMenu as _,
     v_flex, ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
 };
@@ -29,6 +29,7 @@ struct Form {
     kind: Kind,
     settings: Settings,
     model: Entity<InputState>,
+    autocomplete_model: Entity<InputState>,
     base_url: Entity<InputState>,
     api_key: Entity<InputState>,
     wish: Entity<InputState>,
@@ -48,6 +49,8 @@ impl Form {
             model: read(&self.model),
             base_url: read(&self.base_url),
             api_key: read(&self.api_key),
+            autocomplete: self.settings.autocomplete,
+            autocomplete_model: read(&self.autocomplete_model),
         }
     }
 
@@ -65,9 +68,23 @@ impl Form {
         self.model
             .update(cx, |input, cx| input.set_value(model, window, cx));
         // A key or address of one provider is not sent to another.
-        for input in [&self.api_key, &self.base_url] {
+        for input in [&self.api_key, &self.base_url, &self.autocomplete_model] {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
+        cx.notify();
+    }
+
+    /// Turning suggestions on or off takes effect at once.
+    fn set_autocomplete(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.settings.autocomplete = on;
+        self.settings = self.settings(cx);
+        self.note = self
+            .session
+            .read(cx)
+            .store
+            .save_ai(&self.settings)
+            .err()
+            .map(|error| format!("The settings were not saved: {error}"));
         cx.notify();
     }
 
@@ -204,50 +221,68 @@ impl Render for Form {
                 "openai" => "Empty key: OPENAI_API_KEY.",
                 _ => "The address ends in /v1, such as http://localhost:11434/v1.",
             };
-            view = view.child(
-                v_flex()
-                    .gap_1()
-                    .p_2()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .rounded_md()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(div().w(px(90.)).child("Provider"))
-                            .child(
-                                Button::new("ai-provider")
-                                    .outline()
-                                    .small()
-                                    .dropdown_caret(true)
-                                    .label(provider_label)
-                                    .dropdown_menu(move |mut menu, _, _| {
-                                        for (id, label) in PROVIDERS {
-                                            let this = this.clone();
-                                            menu = menu.item(
-                                                bruno::choice(label, id == chosen).on_click(
-                                                    move |_, window, cx| {
-                                                        this.update(cx, |this, cx| {
-                                                            this.choose_provider(id, window, cx)
-                                                        })
-                                                    },
-                                                ),
-                                            );
-                                        }
-                                        menu
-                                    }),
-                            ),
-                    )
-                    .child(row("Model", &self.model))
-                    .child(row("API key", &self.api_key))
-                    .child(row("Address", &self.base_url))
-                    .child(div().text_xs().text_color(muted).child(hint))
-                    .child(div().text_xs().text_color(muted).child(
-                        "A key typed here is kept unencrypted in Brusso’s settings folder, \
+            view =
+                view.child(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .rounded_md()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(div().w(px(90.)).child("Provider"))
+                                .child(
+                                    Button::new("ai-provider")
+                                        .outline()
+                                        .small()
+                                        .dropdown_caret(true)
+                                        .label(provider_label)
+                                        .dropdown_menu(move |mut menu, _, _| {
+                                            for (id, label) in PROVIDERS {
+                                                let this = this.clone();
+                                                menu = menu.item(
+                                                    bruno::choice(label, id == chosen).on_click(
+                                                        move |_, window, cx| {
+                                                            this.update(cx, |this, cx| {
+                                                                this.choose_provider(id, window, cx)
+                                                            })
+                                                        },
+                                                    ),
+                                                );
+                                            }
+                                            menu
+                                        }),
+                                ),
+                        )
+                        .child(row("Model", &self.model))
+                        .child(row("API key", &self.api_key))
+                        .child(row("Address", &self.base_url))
+                        .child(div().text_xs().text_color(muted).child(hint))
+                        .child(
+                            Checkbox::new("ai-autocomplete")
+                                .label("Suggest while typing scripts and tests (Tab takes it)")
+                                .checked(self.settings.autocomplete)
+                                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                    this.set_autocomplete(*on, cx)
+                                })),
+                        )
+                        .children(self.settings.autocomplete.then(|| {
+                            v_flex()
+                                .gap_1()
+                                .child(row("Fast model", &self.autocomplete_model))
+                                .child(div().text_xs().text_color(muted).child(
+                                    "Each pause in typing sends the script and the request, \
+                                 without secrets, and is billed to your key.",
+                                ))
+                        }))
+                        .child(div().text_xs().text_color(muted).child(
+                            "A key typed here is kept unencrypted in Brusso’s settings folder, \
                          readable only by you.",
-                    )),
-            );
+                        )),
+                );
         }
 
         view = view
@@ -314,6 +349,16 @@ pub fn open(
         })
     };
     let model = input(&settings.model, "Model name", false, window, cx);
+    let autocomplete_model = input(
+        &settings.autocomplete_model,
+        match settings.provider.as_str() {
+            "anthropic" => AUTOCOMPLETE_MODEL,
+            _ => "The model above",
+        },
+        false,
+        window,
+        cx,
+    );
     let base_url = input(&settings.base_url, "The provider’s own", false, window, cx);
     let api_key = input(&settings.api_key, "API key", true, window, cx);
     let wish = input("", "What should it do? (optional)", false, window, cx);
@@ -326,20 +371,32 @@ pub fn open(
     });
     // Settings open by themselves until there is something to use.
     let show_settings = settings.model.is_empty();
-    let view = cx.new(|_| Form {
-        panel,
-        session,
-        kind,
-        settings,
-        model,
-        base_url,
-        api_key,
-        wish,
-        result,
-        show_settings,
-        include_response: false,
-        note: None,
-        working: None,
+    let view = cx.new(|cx: &mut Context<Form>| {
+        cx.subscribe(
+            &autocomplete_model,
+            |this: &mut Form, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.set_autocomplete(this.settings.autocomplete, cx);
+                }
+            },
+        )
+        .detach();
+        Form {
+            panel,
+            session,
+            kind,
+            settings,
+            model,
+            autocomplete_model: autocomplete_model.clone(),
+            base_url,
+            api_key,
+            wish,
+            result,
+            show_settings,
+            include_response: false,
+            note: None,
+            working: None,
+        }
     });
     window.open_dialog(cx, move |dialog, _, cx| {
         let empty = view.read(cx).result.read(cx).value().trim().is_empty();

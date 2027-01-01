@@ -615,6 +615,21 @@ impl RequestPanel {
         graphql.update(cx, |state, _| {
             state.lsp_mut().completion_provider = Some(std::rc::Rc::new(completion.clone()));
         });
+        for (editor, kind) in [
+            (&pre_script, AiKind::PreRequest),
+            (&post_script, AiKind::PostResponse),
+            (&tests, AiKind::Tests),
+        ] {
+            let suggestion = complete::ScriptSuggestion {
+                kind,
+                panel: cx.entity().downgrade(),
+                session: session.clone(),
+                variables: known.clone(),
+            };
+            editor.update(cx, |state, _| {
+                state.lsp_mut().completion_provider = Some(std::rc::Rc::new(suggestion));
+            });
+        }
         // Another environment changes what the names stand for.
         subs.push(cx.observe(&session, |_, _, cx| cx.notify()));
         let grpc = brusso_run::protocols::is_grpc(&doc);
