@@ -1,7 +1,11 @@
 use crate::cookies::Cookies;
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -684,8 +688,14 @@ impl Client {
         ntlm: &Ntlm,
         timeout: Option<Duration>,
     ) -> Result<(reqwest::Response, Vec<(String, String)>), HttpError> {
-        // A client of its own, so that both messages share one connection.
-        let http = self.builder_for(&hop.url)?.http1_only().build()?;
+        // A client of its own, so that both messages share one connection. The
+        // pool gets the first one back a moment after its answer is read, so a
+        // second connection is held off: it would lose the sign-in.
+        let http = self
+            .builder_for(&hop.url)?
+            .http1_only()
+            .connector_layer(HoldOff::default())
+            .build()?;
         let message = |bytes: Vec<u8>| format!("NTLM {}", base64(bytes));
         let mut first = hop.clone();
         first.body.clear();
@@ -715,6 +725,58 @@ impl Client {
         }
         let response = transmit(&http, &hop, timeout).await?;
         Ok((response, hop.headers))
+    }
+}
+
+/// How long a connection after the first waits before it is made.
+const SECOND_CONNECTION: Duration = Duration::from_millis(500);
+
+/// A connector layer that delays every connection but the first, so that the
+/// pooled one is taken when it comes back in time.
+#[derive(Clone, Default)]
+struct HoldOff {
+    made: Arc<AtomicUsize>,
+}
+
+impl<S> tower::Layer<S> for HoldOff {
+    type Service = HeldOff<S>;
+
+    fn layer(&self, inner: S) -> HeldOff<S> {
+        HeldOff {
+            inner,
+            made: self.made.clone(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct HeldOff<S> {
+    inner: S,
+    made: Arc<AtomicUsize>,
+}
+
+impl<S, R> tower::Service<R> for HeldOff<S>
+where
+    S: tower::Service<R>,
+    S::Future: Send + 'static,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+    type Future = Pin<Box<dyn Future<Output = Result<S::Response, S::Error>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), S::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: R) -> Self::Future {
+        let connect = self.inner.call(request);
+        let wait = self.made.fetch_add(1, Ordering::Relaxed) > 0;
+        Box::pin(async move {
+            if wait {
+                tokio::time::sleep(SECOND_CONNECTION).await;
+            }
+            connect.await
+        })
     }
 }
 

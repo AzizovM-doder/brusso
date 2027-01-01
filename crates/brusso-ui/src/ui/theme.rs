@@ -217,6 +217,7 @@ pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
         // One rem is 16 CSS pixels, as in Bruno.
         let scale = zoom.clamp(ZOOM.0, ZOOM.1) as f32 / 100.;
         theme.font_size = gpui::px(16. * scale);
+        theme.focus_ring = false;
         theme.mono_font_size = gpui::px(TEXT * scale);
         theme.font_family = FONT.into();
         theme.radius = gpui::px(6.);
@@ -253,7 +254,13 @@ pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
         t.button_primary_hover = c(p.accent).opacity(0.9);
         t.button_primary_active = c(p.accent).opacity(0.8);
         t.button_primary_foreground = c(p.on_accent);
-        t.ring = c(p.accent).opacity(0.8);
+        // Bruno marks a focused line with its border alone: grey when light,
+        // the accent when dark.
+        t.ring = if dark {
+            c(p.accent).opacity(0.8)
+        } else {
+            c(0x8b8b8b)
+        };
         t.caret = c(p.foreground);
         t.selection = c(p.accent).opacity(0.3);
         t.sidebar = c(p.sidebar);

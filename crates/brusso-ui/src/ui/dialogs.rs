@@ -1,6 +1,7 @@
 //! Small modal questions.
 
 use crate::ui::bruno::BrunoDialog as _;
+use crate::ui::theme::{self, r};
 use std::rc::Rc;
 
 use gpui::{div, App, AppContext as _, ParentElement as _, SharedString, Styled as _, Window};
@@ -50,7 +51,17 @@ pub fn prompt(
     let field = input.clone();
     window.open_dialog(cx, move |dialog, _, _| {
         let finish = finish.clone();
-        dialog.bruno(title).child(Input::new(&field)).footer(
+        // Bruno names the line it asks for.
+        let label = match title {
+            "New folder" => "Folder Name",
+            "Clone repository (URL)" => "Repository URL",
+            _ => "Name",
+        };
+        let line = v_flex()
+            .gap(r(4.))
+            .child(div().text_size(r(theme::TEXT)).child(label))
+            .child(Input::new(&field));
+        dialog.bruno(title).child(line).footer(
             DialogFooter::new()
                 .child(
                     Button::new("cancel")
