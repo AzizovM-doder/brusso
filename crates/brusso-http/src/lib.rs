@@ -28,4 +28,4 @@ pub use network::{
 };
 pub use prepare::{prepare, prepare_in, strip_json_comments, variables, PrepareError, Prepared};
 pub use socket::{socket, SocketCommand, SocketEvent};
-pub use util::DYNAMIC_VARIABLES;
+pub use util::{rs256, DYNAMIC_VARIABLES};

@@ -1,17 +1,19 @@
 //! Secrets an environment takes from a secret manager: HashiCorp Vault, AWS
-//! Secrets Manager or Azure Key Vault. The environment file only names them,
+//! Secrets Manager, Azure Key Vault, Google Cloud Secret Manager or 1Password. The environment file only names them,
 //! in Bruno's `externalSecrets`. How to sign in comes from a separate file the
 //! user chooses (Bruno's `--secrets-env-file`), and the values are only ever
 //! held in memory.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::Engine as _;
 use brusso_bru::{Content, Document, Entry, Item, KeyValue, Node};
 use brusso_http::auth::AwsV4;
-use brusso_http::{interpolate, Auth, Body, Client, Request, Variables};
+use brusso_http::{interpolate, rs256, Auth, Body, Client, Request, Variables};
 use serde_json::Value;
 
 const BLOCK: &str = "vars:externalsecrets:";
@@ -20,10 +22,12 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PAGES: usize = 50;
 
 /// The providers Brusso can fetch from, by the name Bruno writes.
-pub const PROVIDERS: [(&str, &str); 3] = [
+pub const PROVIDERS: [(&str, &str); 5] = [
     ("hashicorp-vault-server", "HashiCorp Vault"),
     ("aws-secrets-manager", "AWS Secrets Manager"),
     ("azure-key-vault", "Azure Key Vault"),
+    ("gcp-secrets-manager", "Google Cloud Secret Manager"),
+    ("one-password", "1Password"),
 ];
 
 /// The key that holds a secret's address in the YAML format.
@@ -131,8 +135,10 @@ pub struct Source {
     cache: Mutex<Option<Fetched>>,
     /// One fetch at a time.
     gate: tokio::sync::Mutex<()>,
-    /// Where Key Vaults are; only tests change it.
-    azure_suffix: Option<String>,
+    /// Stands in for the Azure and Google addresses; only tests set it.
+    stand_in: Option<String>,
+    /// The 1Password CLI; only tests change it.
+    op: Option<PathBuf>,
 }
 
 impl Source {
@@ -142,7 +148,8 @@ impl Source {
             file,
             cache: Mutex::default(),
             gate: tokio::sync::Mutex::default(),
-            azure_suffix: None,
+            stand_in: None,
+            op: None,
         }
     }
 
@@ -206,6 +213,8 @@ impl Source {
             "hashicorp-vault-server" => Session::vault(client, &keys).await,
             "aws-secrets-manager" => Session::aws(&keys),
             "azure-key-vault" => Session::azure(client, &keys).await,
+            "gcp-secrets-manager" => Session::google(client, &keys, self.stand_in.as_deref()).await,
+            "one-password" => Session::one_password(&keys, self.op.as_deref()),
             other => Err(format!("Brusso cannot fetch from {other}")),
         };
         let session = match session {
@@ -224,8 +233,12 @@ impl Source {
                 } => vault_read(client, url, token, namespace, &id).await,
                 Session::Aws { endpoint, keys } => aws_read(client, endpoint, keys, &id).await,
                 Session::Azure { token } => {
-                    azure_read(client, token, &id, self.azure_suffix.as_deref()).await
+                    azure_read(client, token, &id, self.stand_in.as_deref()).await
                 }
+                Session::Google { token } => {
+                    google_read(client, token, &id, self.stand_in.as_deref()).await
+                }
+                Session::OnePassword { token, program } => op_read(program, token, &id).await,
             };
             match data {
                 Ok(data) => fetched.add(&name, data),
@@ -292,6 +305,13 @@ enum Session {
     },
     Azure {
         token: String,
+    },
+    Google {
+        token: String,
+    },
+    OnePassword {
+        token: String,
+        program: PathBuf,
     },
 }
 
@@ -520,6 +540,169 @@ impl Session {
     }
 }
 
+impl Session {
+    /// Signs in with a service account key, as Bruno does.
+    async fn google(
+        client: &Client,
+        keys: &Keys,
+        stand_in: Option<&str>,
+    ) -> Result<Session, String> {
+        let email = keys.need(&["BRUNO_GCP_SECRETS_MANAGER_CLIENT_EMAIL"])?;
+        // Bruno writes the key on one line, with `\n` for its line ends.
+        let key = keys
+            .need(&["BRUNO_GCP_SECRETS_MANAGER_PRIVATE_KEY"])?
+            .replace("\\n", "\n");
+        let address = match stand_in {
+            Some(base) => format!("{base}/google/token"),
+            None => "https://oauth2.googleapis.com/token".to_string(),
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |t| t.as_secs());
+        let part = |value: Value| URL_SAFE_NO_PAD.encode(value.to_string());
+        let signed = format!(
+            "{}.{}",
+            part(serde_json::json!({ "alg": "RS256", "typ": "JWT" })),
+            part(serde_json::json!({
+                "iss": email,
+                "scope": "https://www.googleapis.com/auth/cloud-platform",
+                "aud": address,
+                "iat": now,
+                "exp": now + 3600,
+            }))
+        );
+        let signature = rs256(&key, signed.as_bytes())
+            .ok_or("BRUNO_GCP_SECRETS_MANAGER_PRIVATE_KEY is not a PEM RSA key")?;
+        let assertion = format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature));
+        let form = format!(
+            "grant_type={}&assertion={assertion}",
+            encoded("urn:ietf:params:oauth:grant-type:jwt-bearer")
+        );
+        let mut sent = request(
+            "POST",
+            address,
+            vec![("content-type", "application/x-www-form-urlencoded".into())],
+        );
+        sent.body = Some(Body::Bytes(form.into_bytes()));
+        let answer = send(client, sent)
+            .await
+            .map_err(|e| format!("Google sign-in failed: {e}"))?;
+        Ok(Session::Google {
+            token: text_at(&answer, "/access_token")?.to_string(),
+        })
+    }
+
+    fn one_password(keys: &Keys, program: Option<&Path>) -> Result<Session, String> {
+        Ok(Session::OnePassword {
+            token: keys.need(&[
+                "BRUNO_ONE_PASSWORD_SERVICE_ACCOUNT_TOKEN",
+                "OP_SERVICE_ACCOUNT_TOKEN",
+            ])?,
+            program: program.map_or_else(|| PathBuf::from("op"), Path::to_path_buf),
+        })
+    }
+}
+
+/// One `op://vault/item/field`, read with the 1Password CLI.
+async fn op_read(program: &Path, token: &str, reference: &str) -> Result<Value, String> {
+    if !reference.starts_with("op://") || reference.chars().any(char::is_control) {
+        return Err(format!("`{reference}` is not an op:// reference"));
+    }
+    let run = tokio::process::Command::new(program)
+        .args(["read", "--no-newline", reference])
+        .env("OP_SERVICE_ACCOUNT_TOKEN", token)
+        // Connect settings would be used instead of the token.
+        .env_remove("OP_CONNECT_HOST")
+        .env_remove("OP_CONNECT_TOKEN")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(TIMEOUT, run)
+        .await
+        .map_err(|_| "the 1Password CLI did not answer".to_string())?
+        .map_err(|e| format!("cannot run the 1Password CLI (`op`): {e}"))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(said.lines().next().unwrap_or("op failed").to_string());
+    }
+    String::from_utf8(output.stdout)
+        .map(Value::String)
+        .map_err(|_| "the value is not text".to_string())
+}
+
+/// A project id, which goes into the address.
+fn project_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b':'))
+}
+
+/// Every secret of one project, by its id. One that holds a JSON object also
+/// gives each of its keys, as `id.key`.
+async fn google_read(
+    client: &Client,
+    token: &str,
+    project: &str,
+    stand_in: Option<&str>,
+) -> Result<Value, String> {
+    if !project_id(project) {
+        return Err(format!("`{project}` is not a Google Cloud project id"));
+    }
+    let base = match stand_in {
+        Some(base) => format!("{base}/google"),
+        None => "https://secretmanager.googleapis.com".to_string(),
+    };
+    let secrets = format!("{base}/v1/projects/{project}/secrets");
+    let get = |url: String| {
+        let headers = vec![("authorization", format!("Bearer {token}"))];
+        send(client, request("GET", url, headers))
+    };
+    let mut page = String::new();
+    let mut found = serde_json::Map::new();
+    for _ in 0..MAX_PAGES {
+        let answer = get(format!("{secrets}?pageSize=250{page}")).await?;
+        for item in answer["secrets"].as_array().into_iter().flatten() {
+            let Some(id) = item["name"]
+                .as_str()
+                .and_then(|name| name.rsplit('/').next())
+                .filter(|id| {
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                })
+            else {
+                continue;
+            };
+            // One that may not be read, or has no version, is left out.
+            let Ok(version) = get(format!("{secrets}/{id}/versions/latest:access")).await else {
+                continue;
+            };
+            let Some(text) = version
+                .pointer("/payload/data")
+                .and_then(Value::as_str)
+                .and_then(|data| STANDARD.decode(data).ok())
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+            else {
+                continue;
+            };
+            if let Ok(Value::Object(inside)) = serde_json::from_str::<Value>(&text) {
+                for (key, value) in inside {
+                    found.insert(format!("{id}.{key}"), value);
+                }
+            }
+            found.insert(id.to_string(), Value::String(text));
+        }
+        match answer["nextPageToken"].as_str() {
+            Some(next) if !next.is_empty() => page = format!("&pageToken={}", encoded(next)),
+            _ => break,
+        }
+    }
+    Ok(Value::Object(found))
+}
+
 fn encoded(text: &str) -> String {
     percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
@@ -659,6 +842,7 @@ async fn azure_read(
 mod tests {
     use super::*;
     use crate::serve::{self, Incoming, Reply};
+    use rsa::pkcs8::EncodePrivateKey as _;
 
     fn json(status: u16, body: Value) -> Reply {
         Reply::new(status, "application/json", body.to_string())
@@ -729,6 +913,35 @@ mod tests {
             }
             ("GET", "/myvault/secrets/first") => json(200, serde_json::json!({"value": "a-1"})),
             ("GET", "/myvault/secrets/second") => json(200, serde_json::json!({"value": "a-2"})),
+            ("POST", "/google/token") => {
+                assert!(
+                    body.starts_with("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant%2Dtype%3Ajwt%2Dbearer&assertion=ey"),
+                    "{body}"
+                );
+                assert_eq!(body.matches('.').count(), 2, "{body}");
+                json(200, serde_json::json!({"access_token": "g-token"}))
+            }
+            ("GET", "/google/v1/projects/my-proj/secrets") => {
+                assert_eq!(header("authorization"), "Bearer g-token");
+                if incoming.query.contains("pageToken=p2") {
+                    let items = [serde_json::json!({"name": "projects/1/secrets/db"})];
+                    json(200, serde_json::json!({ "secrets": items }))
+                } else {
+                    let items = [serde_json::json!({"name": "projects/1/secrets/api-key"})];
+                    json(
+                        200,
+                        serde_json::json!({"secrets": items, "nextPageToken": "p2"}),
+                    )
+                }
+            }
+            ("GET", "/google/v1/projects/my-proj/secrets/api-key/versions/latest:access") => json(
+                200,
+                serde_json::json!({"payload": {"data": STANDARD.encode("k-1")}}),
+            ),
+            ("GET", "/google/v1/projects/my-proj/secrets/db/versions/latest:access") => {
+                let data = STANDARD.encode("{\"password\":\"p-2\"}");
+                json(200, serde_json::json!({"payload": {"data": data}}))
+            }
             _ => json(404, serde_json::json!({"errors": ["no route"]})),
         }
     }
@@ -828,7 +1041,7 @@ mod tests {
                  AZURE_AUTHORITY_HOST={url}\n"
             ),
         );
-        azure.azure_suffix = Some(url.clone());
+        azure.stand_in = Some(url.clone());
         let errors = azure.ensure(&client, &variables).await;
         assert_eq!(errors, ["bad: `evil.com/#` is not a Key Vault name"]);
         let values = azure.values();
@@ -844,6 +1057,73 @@ mod tests {
             "{errors:?}"
         );
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[tokio::test]
+    async fn fetches_from_google() {
+        let server = serve::start(0, |i| async move { answer(i) }).await.unwrap();
+        let client = Client::builder().build().unwrap();
+        // A small key made for this run, on one line as Bruno exports it.
+        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 1024)
+            .unwrap()
+            .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
+            .unwrap()
+            .replace('\n', "\\n");
+        let (mut google, file) = source(
+            "gcp-secrets-manager",
+            &[("app", "my-proj"), ("bad", "a/../b")],
+            &format!(
+                "BRUNO_GCP_SECRETS_MANAGER_CLIENT_EMAIL=a@b.iam.gserviceaccount.com\n\
+                 BRUNO_GCP_SECRETS_MANAGER_PRIVATE_KEY=\"{key}\"\n"
+            ),
+        );
+        google.stand_in = Some(server.url());
+        let errors = google.ensure(&client, &Variables::new()).await;
+        assert_eq!(errors, ["bad: `a/../b` is not a Google Cloud project id"]);
+        let values = google.values();
+        assert_eq!(get(&values, "app.api-key"), Some("k-1"));
+        assert_eq!(get(&values, "app.db.password"), Some("p-2"));
+        assert_eq!(get(&values, "$secrets.app.db.password"), Some("p-2"));
+        std::fs::remove_file(file).unwrap();
+    }
+
+    /// A shell script stands in for the 1Password CLI.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_from_one_password() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let op = std::env::temp_dir().join(format!("brusso-op-{}", std::process::id()));
+        std::fs::write(
+            &op,
+            "#!/bin/sh\n[ \"$OP_SERVICE_ACCOUNT_TOKEN\" = ops_t ] || exit 2\n\
+             case \"$3\" in op://Eng/db/password) printf 'pw 1' ;; \
+             *) echo 'item not found' >&2; exit 1 ;; esac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&op, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let client = Client::builder().build().unwrap();
+        let (mut one, file) = source(
+            "one-password",
+            &[
+                ("db_pass", "op://Eng/db/password"),
+                ("gone", "op://Eng/no/field"),
+                ("flag", "--help"),
+            ],
+            "BRUNO_ONE_PASSWORD_SERVICE_ACCOUNT_TOKEN=ops_t\n",
+        );
+        one.op = Some(op.clone());
+        let errors = one.ensure(&client, &Variables::new()).await;
+        assert_eq!(
+            errors,
+            [
+                "gone: item not found",
+                "flag: `--help` is not an op:// reference"
+            ]
+        );
+        assert_eq!(get(&one.values(), "db_pass"), Some("pw 1"));
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_file(op).unwrap();
     }
 
     #[test]

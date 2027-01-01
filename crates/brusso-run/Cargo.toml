@@ -27,4 +27,5 @@ roxmltree = "0.21"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 [dev-dependencies]
+rsa = "0.9"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }

@@ -302,6 +302,24 @@ fn other_variable(name: &str) -> Option<String> {
     })
 }
 
+/// An RSA SHA-256 signature (`RS256`) with a PEM private key, or nothing when
+/// the key cannot be read or used.
+pub fn rs256(pem: &str, data: &[u8]) -> Option<Vec<u8>> {
+    use rsa::pkcs1::DecodeRsaPrivateKey as _;
+    use rsa::pkcs8::DecodePrivateKey as _;
+
+    let pem = pem.trim();
+    let key = rsa::RsaPrivateKey::from_pkcs8_pem(pem)
+        .ok()
+        .or_else(|| rsa::RsaPrivateKey::from_pkcs1_pem(pem).ok())?;
+    key.sign_with_rng(
+        &mut rand::thread_rng(),
+        rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
+        &sha2::Sha256::digest(data),
+    )
+    .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

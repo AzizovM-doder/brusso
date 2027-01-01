@@ -179,6 +179,15 @@ impl Render for Form {
                 "BRUNO_AZURE_TENANT_ID, BRUNO_AZURE_CLIENT_ID, BRUNO_AZURE_CLIENT_SECRET \
                  (or BRUNO_AZURE_AUTH_METHOD=cli)",
             ),
+            "gcp-secrets-manager" => (
+                "Value = the project ID; all its secrets are fetched",
+                "BRUNO_GCP_SECRETS_MANAGER_CLIENT_EMAIL, …_PRIVATE_KEY (from a service \
+                 account key)",
+            ),
+            "one-password" => (
+                "Value = the reference, op://vault/item/field",
+                "BRUNO_ONE_PASSWORD_SERVICE_ACCOUNT_TOKEN, and the 1Password CLI (op) installed",
+            ),
             _ => (
                 "Value = the API path, such as secret/data/api (KV 2) or secret/api (KV 1)",
                 "BRUNO_HASHICORP_VAULT_SERVER_URL and …_TOKEN (or …_APPROLE_ROLE_ID and \
@@ -218,7 +227,12 @@ impl Render for Form {
                 ),
             )
             .child(div().text_color(muted).child(SharedString::from(format!(
-                "Name = how requests use it, {{{{name.key}}}}. {second}."
+                "Name = how requests use it, {}. {second}.",
+                match provider {
+                    "one-password" => "{{name}}",
+                    "gcp-secrets-manager" => "{{name.secret-id}}",
+                    _ => "{{name.key}}",
+                }
             ))))
             .child(
                 div()

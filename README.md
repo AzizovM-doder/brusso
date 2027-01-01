@@ -272,7 +272,8 @@ variables, tests).
 
 ## Secret manager
 
-HashiCorp Vault, AWS Secrets Manager, Azure Key Vault. Environment-ро интихоб
+HashiCorp Vault, AWS Secrets Manager, Azure Key Vault, Google Cloud Secret
+Manager, 1Password. Environment-ро интихоб
 кунед → клики рост дар номи collection → **Secret manager…**.
 
 - Дар environment танҳо номҳо навишта мешаванд (`externalSecrets`-и Bruno).
@@ -286,13 +287,20 @@ HashiCorp Vault, AWS Secrets Manager, Azure Key Vault. Environment-ро инти
     `BRUNO_AWS_REGION` (ё `AWS_PROFILE`).
   - Azure: `BRUNO_AZURE_TENANT_ID`, `…_CLIENT_ID`, `…_CLIENT_SECRET`; ё
     `BRUNO_AZURE_AUTH_METHOD=cli` (`az login`).
+  - Google Cloud: `BRUNO_GCP_SECRETS_MANAGER_CLIENT_EMAIL`,
+    `…_PRIVATE_KEY` (аз service account key). Қимати сатр project ID аст,
+    ҳамаи secret-ҳои он гирифта мешаванд: `{{ном.secret-id}}`.
+  - 1Password: `BRUNO_ONE_PASSWORD_SERVICE_ACCOUNT_TOKEN`. Қимати сатр
+    `op://vault/item/field` аст: `{{ном}}`. Барои ин 1Password CLI (`op`)
+    бояд насб бошад.
 - Ҳисоботҳои `brusso run` ин қиматҳоро мепӯшонанд.
 - **Эҳтиёт:** агар барои collection файли калидҳо интихоб шуда бошад, ҳар
   secret-е, ки environment-и он ном мебарад (масалан баъди `git pull`),
   гирифта мешавад ва script-ҳо онро дида метавонанд.
 - **Бо account-ҳои ҳақиқӣ санҷида нашудааст**, танҳо бо server-ҳои қалбакии
   маҳаллӣ.
-- Ҳанӯз нест: Vault Cloud (HCP), Google Cloud, 1Password.
+- Vault Cloud (HCP Vault Secrets) нест: HashiCorp худи ин хизматро бастааст
+  (1 июли 2026). HCP Vault Dedicated ҳамчун Vault-и муқаррарӣ кор мекунад.
 
 ## AI assistant
 
@@ -414,7 +422,7 @@ brusso run users -r --bail --reporter-html report.html
 
 ## Ҳанӯз нест
 
-- Vault Cloud, Google Cloud ва 1Password secret-ҳо; autocomplete-и AI;
+- Autocomplete-и AI;
   rule-ҳои mock; App дар дохили барнома.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
