@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Brusso
+Comment=API client for Bruno collections
+Exec=brusso %f
+Icon=brusso
+Terminal=false
+Categories=Development;
+Keywords=API;HTTP;REST;GraphQL;Bruno;
+StartupWMClass=brusso
