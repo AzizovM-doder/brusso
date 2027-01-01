@@ -230,8 +230,30 @@ fn info(root: &mut Mapping, old: &Model, new: &Model) {
     }
 }
 
+fn app(root: &mut Mapping, old: &Model, new: &Model) {
+    if (&old.app_code, old.app_enabled) == (&new.app_code, new.app_enabled) {
+        return;
+    }
+    if new.protocol == "app" {
+        let code = Some(Value::from(new.app_code.as_str()));
+        set(root, "code", code, TOP);
+    } else if new.app_code.is_empty() && !new.app_enabled {
+        root.shift_remove("app");
+    } else {
+        within(root, "app", TOP, |app| {
+            let enabled = new.app_enabled.then(|| Value::from(true));
+            set(app, "enabled", enabled, &["enabled", "code"]);
+            set(app, "code", text(&new.app_code), &["enabled", "code"]);
+        });
+    }
+}
+
 fn request(root: &mut Mapping, old: &Model, new: &Model) {
     info(root, old, new);
+    app(root, old, new);
+    if new.protocol == "app" {
+        return;
+    }
     if old.tags != new.tags {
         within(root, "info", TOP, |info| {
             let tags = new.tags.iter().map(|t| Value::from(t.as_str())).collect();
@@ -360,7 +382,44 @@ fn settings_file(root: &mut Mapping, kind: Kind, old: &Model, new: &Model) {
     }
 }
 
+fn external_secrets(root: &mut Mapping, old: &Model, new: &Model) {
+    if old.external == new.external {
+        return;
+    }
+    let found = new
+        .external
+        .as_ref()
+        .and_then(|external| Some((external, crate::secrets::identifier(&external.provider)?)));
+    let Some((external, identifier)) = found else {
+        root.shift_remove("externalSecrets");
+        return;
+    };
+    within(root, "externalSecrets", TOP, |section| {
+        set(
+            section,
+            "type",
+            Some(Value::from(external.provider.as_str())),
+            &["type", "variables"],
+        );
+        let rows = external
+            .entries
+            .iter()
+            .map(|row| {
+                let mut item = Mapping::new();
+                item.insert("name".into(), row.name.as_str().into());
+                item.insert(identifier.into(), row.value.as_str().into());
+                if !row.enabled {
+                    item.insert("disabled".into(), true.into());
+                }
+                Value::Mapping(item)
+            })
+            .collect();
+        set_list(section, "variables", rows, &["type", "variables"]);
+    });
+}
+
 fn environment(root: &mut Mapping, old: &Model, new: &Model) {
+    external_secrets(root, old, new);
     if old.extends != new.extends {
         set(
             root,

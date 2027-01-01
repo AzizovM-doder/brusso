@@ -407,3 +407,21 @@ pub fn set_query_params(doc: &mut Document, rows: &[KeyValue]) {
     };
     set_method_field(doc, "url", &url);
 }
+/// The `app` block of a request or an App; no code and not enabled removes it.
+pub fn set_app(doc: &mut Document, code: &str, enabled: bool) {
+    if code.is_empty() && !enabled {
+        doc.nodes
+            .retain(|n| !matches!(&n.item, Item::Block(b) if b.name == "app"));
+        return;
+    }
+    if enabled {
+        set_field(doc, "app", "enabled", "true");
+    } else if let Some(index) = block_index(doc, "app") {
+        if let Item::Block(found) = &mut doc.nodes[index].item {
+            if let Content::Dict(entries) = &mut found.content {
+                entries.retain(|e| e.key != "enabled");
+            }
+        }
+    }
+    set_field(doc, "app", "code", code);
+}

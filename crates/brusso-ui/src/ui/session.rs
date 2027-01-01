@@ -8,6 +8,7 @@ use brusso_http::{Client, Cookies};
 use brusso_run::{
     collection::{self, EnvironmentFile},
     config::{self, GlobalEnvironment, HistoryEntry, Secrets, Settings, Store},
+    secrets::Source,
 };
 
 pub struct Session {
@@ -25,6 +26,9 @@ pub struct Session {
     pub environment: Option<Environment>,
     /// The chosen environment and those it extends.
     pub env_chain: Vec<String>,
+    /// The chosen environment's secrets that a secret manager holds, once a
+    /// file with its keys has been chosen.
+    pub external: Option<Arc<Source>>,
     pub globals: Vec<GlobalEnvironment>,
     pub cookies: Arc<Cookies>,
     /// Requests sent, newest first.
@@ -46,6 +50,7 @@ impl Session {
             env_name: None,
             environment: None,
             env_chain: Vec::new(),
+            external: None,
             globals: Vec::new(),
             cookies: Arc::default(),
             history: Vec::new(),
@@ -127,6 +132,7 @@ impl Session {
             .map(|r| r.chain.clone())
             .unwrap_or_default();
         self.environment = resolved.map(|r| r.environment);
+        self.use_secrets(environments);
         if let (true, Some(root)) = (remember, &self.root) {
             match &self.env_name {
                 Some(name) => {
@@ -139,6 +145,37 @@ impl Session {
                 }
             }
             let _ = self.store.save_settings(&self.settings);
+        }
+    }
+
+    /// Keeps the fetched secrets while the environment names the same ones and
+    /// the keys come from the same file; fetches them otherwise.
+    pub fn use_secrets(&mut self, environments: &[EnvironmentFile]) {
+        let external = self
+            .env_name
+            .as_ref()
+            .and_then(|name| environments.iter().find(|e| &e.name == name))
+            .and_then(|e| e.external.clone());
+        let file = self
+            .root
+            .as_ref()
+            .and_then(|root| self.settings.secret_files.get(root).cloned());
+        let (Some(external), Some(file)) = (external, file) else {
+            self.external = None;
+            return;
+        };
+        let same = self
+            .external
+            .as_ref()
+            .is_some_and(|s| s.external == external && s.file == file);
+        if !same {
+            self.external = Some(Arc::new(Source::new(external, file)));
+        }
+        // Fetched now, for what does not wait for a send. Errors show when a
+        // request is sent.
+        if let Ok(context) = self.context() {
+            let _ = crate::runner::spawn(async move { context.fetch_secrets().await })
+                .map(std::mem::forget);
         }
     }
 
@@ -184,6 +221,7 @@ impl Session {
             .global()
             .map(GlobalEnvironment::values)
             .unwrap_or_default();
+        context.external = self.external.clone();
         context.state = self.state.clone();
         context.scripts = self.settings.scripts;
         context.timeout_ms = self.settings.timeout_ms;

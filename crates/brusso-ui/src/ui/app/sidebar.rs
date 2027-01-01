@@ -68,7 +68,15 @@ impl BrussoApp {
         root: bool,
         mut menu: PopupMenu,
     ) -> PopupMenu {
-        let entries: &[(&str, Command)] = if root {
+        let app = !folder && !root && brusso_run::apps::read(&path).is_ok_and(|a| a.standalone);
+        let entries: &[(&str, Command)] = if app {
+            &[
+                ("Edit and open", Command::App),
+                ("Rename", Command::Rename),
+                ("Duplicate", Command::Duplicate),
+                ("Delete", Command::Delete),
+            ]
+        } else if root {
             &[
                 ("New request", Command::NewRequest),
                 ("New folder", Command::NewFolder),
@@ -76,6 +84,9 @@ impl BrussoApp {
                 ("Collection settings", Command::Settings),
                 ("Proxy and certificates…", Command::Network),
                 ("Generate docs…", Command::Docs),
+                ("Mock server…", Command::Mock),
+                ("Secret manager…", Command::Secrets),
+                ("New app", Command::NewApp),
                 ("Git…", Command::Git),
             ]
         } else if folder {
@@ -83,6 +94,7 @@ impl BrussoApp {
                 ("New request", Command::NewRequest),
                 ("New folder", Command::NewFolder),
                 ("Run folder", Command::Run),
+                ("New app", Command::NewApp),
                 ("Folder settings", Command::Settings),
                 ("Rename", Command::Rename),
                 ("Delete", Command::Delete),
@@ -90,6 +102,7 @@ impl BrussoApp {
         } else {
             &[
                 ("Send", Command::Run),
+                ("App…", Command::App),
                 ("Rename", Command::Rename),
                 ("Duplicate", Command::Duplicate),
                 ("Delete", Command::Delete),

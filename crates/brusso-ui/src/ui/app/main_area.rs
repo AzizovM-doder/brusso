@@ -167,6 +167,13 @@ impl BrussoApp {
                         .is_some_and(|e| e.read(cx).is_edited()),
                 ),
                 TabKey::Runner => (None, "Runner".to_string(), false),
+                TabKey::App(path) => match self.apps.get(path) {
+                    Some(app) => {
+                        let app = app.read(cx);
+                        (Some("APP".to_string()), app.name(), app.is_edited(cx))
+                    }
+                    None => (None, String::new(), false),
+                },
             };
             let (open, close, middle) = (tab.clone(), tab.clone(), tab.clone());
             h_flex()
@@ -340,6 +347,7 @@ impl BrussoApp {
                 .as_ref()
                 .map(|e| e.clone().into_any_element()),
             Some(TabKey::Runner) => self.runner.as_ref().map(|r| r.clone().into_any_element()),
+            Some(TabKey::App(path)) => self.apps.get(path).map(|a| a.clone().into_any_element()),
             None => None,
         };
         v_flex()

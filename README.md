@@ -15,7 +15,7 @@
 
 ## Насб ва оғоз (Linux)
 
-Rust 1.87 ё навтар лозим аст. Ман танҳо бо Rust 1.100 дар Ubuntu 24.04 санҷидам.
+Rust 1.94.1 ё навтар лозим аст (SDK-и Anthropic онро талаб мекунад). Ман танҳо бо Rust 1.100 дар Ubuntu 24.04 санҷидам.
 
 Ubuntu / Debian:
 
@@ -212,6 +212,83 @@ brusso docs generate -o api.html --envs local
   Body ва examples ҳамон тавре ки ҳастанд мераванд: пеш аз паҳн кардан хонед.
 - Намуди саҳифа аз Bruno фарқ дорад; дар browser санҷида нашудааст.
 
+## Mock server
+
+Клики рост дар номи collection → **Mock server…**, ё дар terminal:
+
+```bash
+brusso mock . --port 4000 --delay 200
+```
+
+- Аз **Response examples**-и request-ҳо ҷавоб медиҳад, танҳо дар
+  `127.0.0.1`. CORS кушода аст (мисли Bruno).
+- Мувофиқат аз рӯи method ва path; `:id` ва `{{var}}` ба ҳар қимат мувофиқанд.
+- Агар чанд example бошад: аввал аз рӯи query, баъд ҷавоби муваффақ. Бо header-и
+  `x-mock-response-name` ё `x-mock-response-code` якеро интихоб кунед (ин
+  header-ҳо хоси Brusso мебошанд).
+- Log-и 500 request-и охирин; `404` рӯйхати route-ҳоро нишон медиҳад.
+- Ҳанӯз нест: rule-ҳо аз рӯи body/header, mock аз OpenAPI spec, mock-и
+  дастӣ (бе example).
+
+## App-ҳо
+
+Саҳифаи HTML-и худатон болои як request ё болои тамоми collection, бо
+`window.bru.ctx`-и Bruno (`submitRequest`, `runRequest`, `listRequests`,
+variables, tests).
+
+- App-и collection: клики рост → **New app**. App-и request: клики рост дар
+  request → **App…**. Дар файл бо ҳамон шакли Bruno нигоҳ дошта мешавад.
+- Фарқ: Bruno онро дар дохили барнома нишон медиҳад, Brusso **дар browser**
+  (**Open in browser**). Server танҳо дар `127.0.0.1` аст ва калиди тасодуфӣ
+  дорад.
+- `bru.ctx.variables.resolved` secret-ҳоро намедиҳад (Bruno-ро насанҷидаам).
+- **App-и collection-и бегона метавонад request-ҳоро бо secret-ҳои шумо
+  фиристад ва ҷавобро ба берун барад.** Танҳо коди боэътимодро кушоед.
+- Бо DOM-и санҷишӣ (`jsdom`) санҷида шуд, дар browser-и ҳақиқӣ ва бо React не.
+
+## Secret manager
+
+HashiCorp Vault, AWS Secrets Manager, Azure Key Vault. Environment-ро интихоб
+кунед → клики рост дар номи collection → **Secret manager…**.
+
+- Дар environment танҳо номҳо навишта мешаванд (`externalSecrets`-и Bruno).
+  Қиматҳо танҳо дар хотира мемонанд: `{{ном.калид}}`.
+- Калидҳо дар файли алоҳида (`KEY=value`), берун аз collection. Brusso танҳо
+  роҳи онро нигоҳ медорад. Дар terminal: `brusso run --env prod
+  --secrets-env-file ~/prod-secrets.env`.
+  - Vault: `BRUNO_HASHICORP_VAULT_SERVER_URL`, `…_TOKEN`; ё
+    `…_APPROLE_ROLE_ID` ва `…_APPROLE_SECRET_ID`; ё LDAP.
+  - AWS: `BRUNO_AWS_ACCESS_KEY_ID`, `BRUNO_AWS_SECRET_ACCESS_KEY`,
+    `BRUNO_AWS_REGION` (ё `AWS_PROFILE`).
+  - Azure: `BRUNO_AZURE_TENANT_ID`, `…_CLIENT_ID`, `…_CLIENT_SECRET`; ё
+    `BRUNO_AZURE_AUTH_METHOD=cli` (`az login`).
+- Ҳисоботҳои `brusso run` ин қиматҳоро мепӯшонанд.
+- **Эҳтиёт:** агар барои collection файли калидҳо интихоб шуда бошад, ҳар
+  secret-е, ки environment-и он ном мебарад (масалан баъди `git pull`),
+  гирифта мешавад ва script-ҳо онро дида метавонанд.
+- **Бо account-ҳои ҳақиқӣ санҷида нашудааст**, танҳо бо server-ҳои қалбакии
+  маҳаллӣ.
+- Ҳанӯз нест: Vault Cloud (HCP), Google Cloud, 1Password.
+
+## AI assistant
+
+Дар tab-ҳои **Script**, **Tests** ё **Docs** → **Write with AI…**. Натиҷаро
+аввал мебинед, баъд **Replace** ё **Add below**; файл танҳо бо `Ctrl+S`
+нигоҳ дошта мешавад.
+
+- Provider: Anthropic (SDK-и расмӣ), OpenAI ё ҳар server-и OpenAI-compatible
+  (масалан Ollama).
+- Калиди худи шумо: дар равзана (дар `~/.config/brusso/ai.json` **бе
+  рамзгузорӣ**, permission 0600), ё `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`.
+  Барои Anthropic sign-in-и `ant auth login` низ кор мекунад
+  (`ant` CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart).
+- Фиристода мешавад: method, URL, номи header-ҳо, body, матни ҳозира ва (агар
+  ишора кунед) response-и охирин. Қимати header ва query, auth ва secret
+  variable-ҳо фиристода намешаванд. Агар token-ро дастӣ дар body ё URL path
+  навишта бошед, он меравад.
+- **Бо AI-и ҳақиқӣ санҷида нашудааст**, танҳо бо server-и қалбакӣ.
+- Ҳанӯз нест: autocomplete ҳангоми навиштан.
+
 ## `brusso run` (terminal ва CI)
 
 ```bash
@@ -309,8 +386,8 @@ brusso run users -r --bail --reporter-html report.html
 
 ## Ҳанӯз нест
 
-- Secret manager-ҳои берунӣ (Vault, AWS, Azure), AI assistant, Apps,
-  Mock server.
+- Vault Cloud, Google Cloud ва 1Password secret-ҳо; autocomplete-и AI; mock аз
+  OpenAPI ва rule-ҳои он; App дар дохили барнома.
 - Import аз Insomnia ва WSDL; clone ва бекор кардани тағйирот дар Git.
 - Автопурракунӣ дар editor-и GraphQL; proxy ва certificate барои WebSocket ва
   gRPC.
@@ -319,15 +396,15 @@ brusso run users -r --bail --reporter-html report.html
 
 ## Суръат ва RAM
 
-RAM ва ҳаҷм баъди ҳамаи қисмҳо чен шуданд; суръати оғоз пеш аз онҳо ва аз нав
+RAM ва ҳаҷм баъди ҳамаи қисмҳо (бо Phase 7) чен шуданд; суръати оғоз пеш аз онҳо ва аз нав
 чен нашудааст. Release build, Ubuntu 24.04, 4 vCPU, X11-и виртуалӣ (Xvfb),
 бе GPU, demo collection.
 
 | Чӣ | Натиҷа |
 |---|---|
 | Оғоз (аз `exec` то пайдо шудани дарахт), 5 маротиба | 267–296 ms |
-| RAM (PSS) баъд аз 30 сония бекорӣ | 137 MB |
-| Ҳаҷми binary | 59 MB |
+| RAM (PSS) баъд аз 30 сония бекорӣ | 150 MB |
+| Ҳаҷми binary | 60 MB |
 
 Дар Wayland ва GPU-и ҳақиқӣ чен карда нашудааст.
 

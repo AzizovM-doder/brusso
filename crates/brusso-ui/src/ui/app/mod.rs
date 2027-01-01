@@ -20,11 +20,13 @@ use gpui_component::{
 };
 
 use super::{
+    app_view::AppView,
     dialogs, docs,
     environments::{EnvEditor, Saved},
-    git, network, new_request, port,
+    git, mock, network, new_request, port,
     request::{FileKind, Reload, RequestPanel, VariablesChanged},
     run_view::{Open, RunView},
+    secret_manager,
     session::Session,
     settings, theme, tools, CloseAllTabs, CloseTab, EditEnvironments, GlobalSearch, NewRequest,
     NextTab, Preferences, Prettify, PreviousTab, ReopenTab, SaveAll, SaveRequest, SearchSidebar,
@@ -40,6 +42,8 @@ enum TabKey {
     File(PathBuf),
     Environments,
     Runner,
+    /// The code of an App, of a request or of its own.
+    App(PathBuf),
 }
 
 /// Something chosen from a menu of the tree.
@@ -51,6 +55,10 @@ enum Command {
     Network,
     Docs,
     Git,
+    Mock,
+    Secrets,
+    App,
+    NewApp,
     Run,
     Rename,
     Duplicate,
@@ -69,6 +77,10 @@ pub struct BrussoApp {
     active: Option<TabKey>,
     environments: Option<Entity<EnvEditor>>,
     runner: Option<Entity<RunView>>,
+    /// Kept while their tab is open.
+    apps: HashMap<PathBuf, Entity<AppView>>,
+    /// The mock server window of each collection it was opened for.
+    mocks: HashMap<PathBuf, Entity<mock::MockView>>,
     message: Option<String>,
     search_open: bool,
     /// The collection's own row in the tree is folded.
@@ -289,6 +301,8 @@ impl BrussoApp {
             active: None,
             environments: None,
             runner: None,
+            apps: HashMap::new(),
+            mocks: HashMap::new(),
             message,
             search_open: false,
             folded: false,
@@ -329,6 +343,13 @@ impl BrussoApp {
         {
             names.push("environment".to_string());
         }
+        names.extend(
+            self.apps
+                .values()
+                .map(|app| app.read(cx))
+                .filter(|app| app.is_edited(cx))
+                .map(AppView::name),
+        );
         names
     }
 
@@ -338,6 +359,13 @@ impl BrussoApp {
         if let Some(editor) = self.environments.clone() {
             if editor.read(cx).is_edited() && !editor.update(cx, |e, cx| e.save(cx)) {
                 self.active = Some(TabKey::Environments);
+                cx.notify();
+                return false;
+            }
+        }
+        for (path, app) in self.apps.clone() {
+            if app.read(cx).is_edited(cx) && !app.update(cx, |app, cx| app.save(cx)) {
+                self.active = Some(TabKey::App(path));
                 cx.notify();
                 return false;
             }
@@ -355,6 +383,14 @@ impl BrussoApp {
     }
 
     fn save_active(&mut self, cx: &mut Context<Self>) {
+        if let Some(TabKey::App(path)) = &self.active {
+            if let Some(app) = self.apps.get(path) {
+                app.update(cx, |app, cx| {
+                    app.save(cx);
+                });
+            }
+            return;
+        }
         match (&self.active, &self.environments) {
             (Some(TabKey::Environments), Some(editor)) => {
                 editor.update(cx, |editor, cx| {
@@ -439,6 +475,15 @@ impl BrussoApp {
             .filter(|panel| !panel.is_edited())
             .map(|panel| (panel.path().to_path_buf(), panel.kind()))
             .collect();
+        let stale: Vec<TabKey> = self
+            .apps
+            .iter()
+            .filter(|(_, app)| !app.read(cx).is_edited(cx))
+            .map(|(path, _)| TabKey::App(path.clone()))
+            .collect();
+        for tab in stale {
+            self.forget_tab(&tab, cx);
+        }
         for (path, kind) in unedited {
             // A file that is gone keeps its tab as it was.
             let _ = self.load_panel(path, kind, window, cx);
@@ -697,6 +742,11 @@ impl BrussoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if kind == FileKind::Request
+            && brusso_run::apps::read(&path).is_ok_and(|app| app.standalone)
+        {
+            return self.open_app(path, window, cx);
+        }
         if !self.panels.contains_key(&path) {
             match self.load_panel(path.clone(), kind, window, cx) {
                 Ok(panel) => panel.update(cx, |panel, cx| panel.focus(window, cx)),
@@ -709,6 +759,25 @@ impl BrussoApp {
         }
         self.message = None;
         self.show(TabKey::File(path), cx);
+    }
+
+    fn open_app(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.apps.contains_key(&path) {
+            let source = match brusso_run::apps::read(&path) {
+                Ok(source) => source,
+                Err(error) => {
+                    self.message = Some(format!("{}: {error}", path.display()));
+                    return cx.notify();
+                }
+            };
+            let session = self.session.clone();
+            let file = path.clone();
+            let view = cx.new(|cx| AppView::new(file, source, session, window, cx));
+            cx.observe(&view, |_, _, cx| cx.notify()).detach();
+            self.apps.insert(path.clone(), view);
+        }
+        self.message = None;
+        self.show(TabKey::App(path), cx);
     }
 
     fn open_environments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -763,6 +832,9 @@ impl BrussoApp {
             }
             TabKey::Environments => self.environments = None,
             TabKey::Runner => self.runner = None,
+            TabKey::App(path) => {
+                self.apps.remove(path);
+            }
         }
         if self.active.as_ref() == Some(tab) {
             self.active = self
@@ -785,6 +857,10 @@ impl BrussoApp {
                 .as_ref()
                 .is_some_and(|e| e.read(cx).is_edited()),
             TabKey::Runner => false,
+            TabKey::App(path) => self
+                .apps
+                .get(path)
+                .is_some_and(|a| a.read(cx).is_edited(cx)),
         };
         if !edited {
             self.forget_tab(&tab, cx);
@@ -806,6 +882,10 @@ impl BrussoApp {
         self.panels
             .iter()
             .any(|(file, panel)| file.starts_with(path) && panel.read(cx).is_edited())
+            || self
+                .apps
+                .iter()
+                .any(|(file, app)| file.starts_with(path) && app.read(cx).is_edited(cx))
     }
 
     /// Closes the tabs of files at or under `path`.
@@ -813,7 +893,9 @@ impl BrussoApp {
         let gone: Vec<TabKey> = self
             .tabs
             .iter()
-            .filter(|t| matches!(t, TabKey::File(file) if file.starts_with(path)))
+            .filter(
+                |t| matches!(t, TabKey::File(file) | TabKey::App(file) if file.starts_with(path)),
+            )
             .cloned()
             .collect();
         for tab in gone {
@@ -869,7 +951,44 @@ impl BrussoApp {
                 }
             }
             Command::Network => network::open(root, window, cx),
+            Command::App => self.open_app(path, window, cx),
+            Command::Secrets => {
+                let session = self.session.clone();
+                if let Err(error) = secret_manager::open(root, session, window, cx) {
+                    self.message = Some(error);
+                    cx.notify();
+                }
+            }
+            Command::NewApp => {
+                dialogs::prompt(
+                    "New app",
+                    String::new(),
+                    "Create",
+                    window,
+                    cx,
+                    move |name, window, cx| {
+                        this.update(cx, |this, cx| {
+                            this.collapsed.remove(&path);
+                            match edit::new_app(&path, &name) {
+                                Ok(file) => {
+                                    this.report(Ok(()), cx);
+                                    this.open_app(file, window, cx);
+                                }
+                                Err(error) => this.report(Err(error), cx),
+                            }
+                        })
+                    },
+                );
+            }
             Command::Docs => docs::open(root, window, cx),
+            Command::Mock => {
+                let view = self
+                    .mocks
+                    .entry(root.clone())
+                    .or_insert_with(|| cx.new(|cx| mock::MockView::new(root, window, cx)))
+                    .clone();
+                mock::open(view, window, cx)
+            }
             Command::Git => {
                 let view = cx.entity();
                 let changed: git::Changed = std::rc::Rc::new(move |window, cx| {

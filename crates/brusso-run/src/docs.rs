@@ -200,6 +200,8 @@ impl Page<'_> {
     fn any_wanted(&self, items: &[Item]) -> bool {
         items.iter().any(|item| match item {
             Item::Folder(folder) => self.any_wanted(&folder.items),
+            // An App is code, not a request to document.
+            Item::Request(request) if request.protocol.as_deref() == Some("APP") => false,
             Item::Request(request) => self.wanted(&request.path),
         })
     }
@@ -216,7 +218,9 @@ impl Page<'_> {
                 Item::Folder(folder) if self.any_wanted(&folder.items) => {
                     self.folder(folder, depth, folder_file)
                 }
-                Item::Request(request) if self.wanted(&request.path) => {
+                Item::Request(request)
+                    if request.protocol.as_deref() != Some("APP") && self.wanted(&request.path) =>
+                {
                     self.request(request, depth)
                 }
                 _ => {}

@@ -99,6 +99,8 @@ pub fn dotenv(root: &Path) -> Vec<(String, String)> {
 pub struct EnvironmentFile {
     pub name: String,
     pub environment: Environment,
+    /// Its secrets that a secret manager holds.
+    pub external: Option<crate::secrets::External>,
     /// The environment this one inherits from.
     pub extends: Option<String>,
 }
@@ -325,8 +327,12 @@ fn read_request(path: PathBuf) -> RequestEntry {
         Ok(doc) => RequestEntry {
             name: doc.name().map(str::to_string).unwrap_or(stem),
             method: doc.method(),
-            protocol: crate::protocols::block(&doc)
-                .map(|block| if block == "ws" { "WS" } else { "gRPC" }.to_string()),
+            protocol: if doc.get("meta", "type") == Some("app") {
+                Some("APP".to_string())
+            } else {
+                crate::protocols::block(&doc)
+                    .map(|block| if block == "ws" { "WS" } else { "gRPC" }.to_string())
+            },
             seq: doc.get("meta", "seq").and_then(|s| s.parse().ok()),
             error: None,
             path,
@@ -388,6 +394,7 @@ fn read_environments(path: &Path, format: Format) -> Vec<EnvironmentFile> {
             Some(EnvironmentFile {
                 name: path.file_stem()?.to_string_lossy().into_owned(),
                 environment: Environment::from(&document),
+                external: crate::secrets::External::of(&document),
                 extends,
             })
         })

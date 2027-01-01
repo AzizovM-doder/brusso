@@ -128,6 +128,26 @@ pub fn new_request(folder: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(file)
 }
 
+/// Creates an App over the collection and returns its file.
+pub fn new_app(folder: &Path, name: &str) -> io::Result<PathBuf> {
+    let format = format_in(folder);
+    let file = request_file(folder, name, format)?;
+    let seq = next_seq(folder, format).to_string();
+    let text = match format {
+        Format::Bru => render(vec![dict(
+            "meta",
+            &[("name", name.trim()), ("type", "app"), ("seq", &seq)],
+        )])?,
+        Format::Yml => yml::new_app(name.trim(), &seq).map_err(io::Error::other)?,
+    };
+    create(&file, &text)?;
+    if let Err(error) = crate::apps::write(&file, crate::apps::TEMPLATE_COLLECTION, false) {
+        let _ = fs::remove_file(&file);
+        return Err(io::Error::other(error));
+    }
+    Ok(file)
+}
+
 /// Creates a WebSocket request to `url` and returns its file.
 pub fn new_socket_request(folder: &Path, name: &str, url: &str) -> io::Result<PathBuf> {
     let format = format_in(folder);
@@ -487,6 +507,22 @@ pub fn save_environment(
 }
 
 /// Sets or clears the environment `name` inherits from.
+/// Names (or removes) an environment's secrets in a secret manager.
+pub fn set_external_secrets(
+    root: &Path,
+    name: &str,
+    external: Option<&crate::secrets::External>,
+) -> io::Result<()> {
+    let file = environment_file(root, name)?;
+    let (source, mut document) = read_source(&file).map_err(io::Error::other)?;
+    if crate::secrets::External::of(&document).as_ref() == external {
+        return Ok(());
+    }
+    crate::secrets::External::put(external, &mut document);
+    save::save(&file, &document, &source, false).map_err(io::Error::other)?;
+    Ok(())
+}
+
 pub fn set_environment_parent(root: &Path, name: &str, parent: Option<&str>) -> io::Result<()> {
     let file = environment_file(root, name)?;
     let (source, mut document) = read_source(&file).map_err(io::Error::other)?;

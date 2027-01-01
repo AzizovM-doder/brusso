@@ -115,6 +115,27 @@ fn request(out: &mut Builder, root: &Mapping) {
     }
     out.dict("meta", meta);
 
+    if declared == "app" {
+        // The meta block above says `http`; an App is not a request.
+        if let Some(Item::Block(block)) = out.nodes.last_mut().map(|n| &mut n.item) {
+            if let Content::Dict(entries) = &mut block.content {
+                for e in entries.iter_mut().filter(|e| e.key == "type") {
+                    e.value = BruValue::Text("app".to_string());
+                }
+            }
+        }
+        out.dict("app", vec![entry("code", field(root, "code"), true)]);
+        return;
+    }
+    if let Some(app) = root.get("app").and_then(Value::as_mapping) {
+        let mut entries = Vec::new();
+        if app.get("enabled").and_then(Value::as_bool) == Some(true) {
+            entries.push(entry("enabled", "true", true));
+        }
+        entries.push(entry("code", field(app, "code"), true));
+        out.dict("app", entries);
+    }
+
     let empty = Mapping::new();
     let section = root
         .get(protocol)
@@ -306,7 +327,22 @@ fn settings_file(out: &mut Builder, root: &Mapping, kind: Kind) {
     docs(out, root);
 }
 
+fn external_secrets(out: &mut Builder, root: &Mapping) {
+    let Some(external) = root.get("externalSecrets").and_then(Value::as_mapping) else {
+        return;
+    };
+    let provider = field(external, "type");
+    let Some(identifier) = crate::secrets::identifier(&provider) else {
+        return;
+    };
+    let entries = items(external.get("variables"))
+        .map(|row| entry(field(row, "name"), field(row, identifier), enabled(row)))
+        .collect();
+    out.dict(&format!("vars:externalsecrets:{provider}"), entries);
+}
+
 fn environment(out: &mut Builder, root: &Mapping) {
+    external_secrets(out, root);
     let all: Vec<&Mapping> = items(root.get("variables")).collect();
     let secret = |v: &Mapping| v.get("secret").and_then(Value::as_bool) == Some(true);
     let variables = all

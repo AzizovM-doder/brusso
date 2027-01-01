@@ -1,6 +1,8 @@
 //! The GPUI window.
 
+mod ai;
 mod app;
+mod app_view;
 mod auth;
 mod code;
 mod dialogs;
@@ -8,6 +10,7 @@ mod docs;
 mod environments;
 mod git;
 mod icons;
+mod mock;
 mod multipart;
 mod network;
 mod new_request;
@@ -16,6 +19,7 @@ mod request;
 mod rows;
 mod run_view;
 mod schema;
+mod secret_manager;
 mod session;
 mod settings;
 mod theme;

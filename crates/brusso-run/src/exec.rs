@@ -86,6 +86,11 @@ impl State {
         self.lock().data = data;
     }
 
+    /// `bru.setVar` from outside a script.
+    pub(crate) fn set_runtime(&self, name: &str, value: Value) {
+        self.lock().runtime.insert(name.to_string(), value);
+    }
+
     pub fn runtime_vars(&self) -> Map<String, Value> {
         self.lock().runtime.clone()
     }
@@ -111,6 +116,10 @@ pub struct Context {
     pub scripts: bool,
     /// Used when the request's `settings` block has no time limit.
     pub timeout_ms: u64,
+    /// Values for this send only; they win over every other scope.
+    pub overrides: Map<String, Value>,
+    /// The environment's secrets that a secret manager holds.
+    pub external: Option<Arc<crate::secrets::Source>>,
     /// Told about an event stream while it is open.
     pub stream: Option<brusso_http::StreamListener>,
     /// The runner's iteration and how many there are; `None` outside it.
@@ -131,6 +140,8 @@ impl Context {
             state: State::default(),
             scripts: true,
             timeout_ms: 0,
+            overrides: Map::new(),
+            external: None,
             stream: None,
             iteration: None,
         }
@@ -236,6 +247,7 @@ fn scopes(context: &Context, chain: &Chain, request: &Document) -> Scopes {
             .flat_map(|e| enabled(e.variables.clone())),
     );
     env.extend(pairs(context.secrets.clone()));
+    env.extend(pairs(context.external.iter().flat_map(|s| s.values())));
     overlay(&mut env, stored.env.get(&env_name));
     let mut global = pairs(context.global.clone());
     overlay(&mut global, stored.global.get(""));
@@ -246,10 +258,14 @@ fn scopes(context: &Context, chain: &Chain, request: &Document) -> Scopes {
         folder: pairs(chain.folders.iter().flat_map(|d| enabled(d.request_vars()))),
         request: pairs(enabled(request.request_vars())),
         runtime: stored.runtime.clone(),
-        data: context
-            .iteration
-            .map(|_| stored.data.clone())
-            .unwrap_or_default(),
+        data: {
+            let mut data = context
+                .iteration
+                .map(|_| stored.data.clone())
+                .unwrap_or_default();
+            data.extend(context.overrides.clone());
+            data
+        },
         process_env: pairs(context.root.iter().flat_map(|r| collection::dotenv(r))),
     }
 }
@@ -530,6 +546,16 @@ impl Host for ScriptHost {
 }
 
 impl Context {
+    /// Fetches the environment's secrets from its secret manager, for uses
+    /// that do not go through [`Context::execute`]. Returns what went wrong.
+    pub async fn fetch_secrets(&self) -> Vec<String> {
+        let Some(source) = &self.external else {
+            return Vec::new();
+        };
+        let values = variables(&scopes(self, &Chain::default(), &Document::default()));
+        source.ensure(&self.client, &values).await
+    }
+
     /// What `{{name}}` can stand for in `request`, whose file is `path`,
     /// before any script runs. Later scopes replace earlier ones.
     pub fn variable_list(&self, path: &Path, request: &Document) -> Vec<VariableInfo> {
@@ -538,7 +564,11 @@ impl Context {
             None => Chain::default(),
         };
         let scopes = scopes(self, &chain, request);
-        let secret = |name: &str| self.secrets.iter().any(|(n, _)| n == name);
+        let external = self.external.iter().flat_map(|s| s.values());
+        let external: Vec<String> = external.map(|(name, _)| name).collect();
+        let secret = |name: &str| {
+            self.secrets.iter().any(|(n, _)| n == name) || external.iter().any(|n| n == name)
+        };
         let mut all: BTreeMap<String, VariableInfo> = BTreeMap::new();
         let layers = [
             ("global", &scopes.global),
@@ -721,6 +751,13 @@ impl Context {
             None => Chain::default(),
         };
         outcome.warnings.extend(chain.warnings.iter().cloned());
+        if let Some(source) = &self.external {
+            let values = variables(&scopes(self, &chain, request));
+            let errors = source.ensure(&self.client, &values).await;
+            outcome
+                .warnings
+                .extend(errors.into_iter().map(|e| format!("secret manager: {e}")));
+        }
         let connected = self.connected(&chain, request);
         let context = &connected;
         let mut effective = chain.apply(request);

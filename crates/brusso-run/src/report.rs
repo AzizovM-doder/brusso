@@ -41,6 +41,7 @@ impl ReportOptions {
                 .secrets
                 .iter()
                 .cloned()
+                .chain(context.external.iter().flat_map(|s| s.values()))
                 .chain(dotenv)
                 .map(|(_, value)| value)
                 .collect(),

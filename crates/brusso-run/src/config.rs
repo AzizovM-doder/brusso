@@ -53,6 +53,8 @@ pub struct Settings {
     pub environments: BTreeMap<PathBuf, String>,
     /// The chosen global environment.
     pub global_environment: Option<String>,
+    /// The file with the keys to the secret manager, per collection.
+    pub secret_files: BTreeMap<PathBuf, PathBuf>,
 }
 
 impl Default for Settings {
@@ -72,6 +74,7 @@ impl Default for Settings {
             recent: Vec::new(),
             environments: BTreeMap::new(),
             global_environment: None,
+            secret_files: BTreeMap::new(),
         }
     }
 }
@@ -199,6 +202,15 @@ impl Store {
 
     pub fn save_secrets(&self, secrets: &Secrets) -> std::io::Result<()> {
         self.write("secrets.json", secrets)
+    }
+
+    pub fn ai(&self) -> crate::ai::Settings {
+        self.read("ai.json")
+    }
+
+    /// May hold an API key; like every file here, only the user can read it.
+    pub fn save_ai(&self, settings: &crate::ai::Settings) -> std::io::Result<()> {
+        self.write("ai.json", settings)
     }
 
     /// The requests sent before, newest first.

@@ -226,6 +226,18 @@ pub(crate) fn new_request(name: &str, seq: u32) -> Result<String, String> {
 }
 
 /// The text of a new `folder.yml`.
+pub(crate) fn new_app(name: &str, seq: &str) -> Result<String, String> {
+    let seq = seq
+        .parse::<u64>()
+        .map_or_else(|_| Value::from(seq), Value::from);
+    let info = pairs([
+        ("name", Value::from(name)),
+        ("type", Value::from("app")),
+        ("seq", seq),
+    ]);
+    emit::emit(&pairs([("info", info)]))
+}
+
 pub(crate) fn new_folder(name: &str, seq: Option<u32>) -> Result<String, String> {
     let mut info = vec![("name", name.into()), ("type", "folder".into())];
     if let Some(seq) = seq {

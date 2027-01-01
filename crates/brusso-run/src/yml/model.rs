@@ -35,6 +35,9 @@ pub(super) struct Model {
     pub tests: String,
     pub settings: BTreeMap<String, String>,
     pub docs: String,
+    pub app_code: String,
+    pub app_enabled: bool,
+    pub external: Option<crate::secrets::External>,
     pub color: Option<String>,
     pub extends: Option<String>,
     pub variables: Vec<KeyValue>,
@@ -81,6 +84,7 @@ impl Model {
             Kind::Environment => {
                 let environment = brusso_bru::Environment::from(doc);
                 model.variables = environment.variables;
+                model.external = crate::secrets::External::of(doc);
                 model.secrets = environment.secrets;
                 for node in &doc.nodes {
                     if let Item::Directive { key, value } = &node.item {
@@ -127,6 +131,19 @@ impl Model {
                     model.path = doc.path_params();
                     model.body = body(doc, &model.body_mode);
                     model.auth_mode = doc.auth_mode().to_string();
+                }
+                model.app_code = doc.get("app", "code").unwrap_or_default().to_string();
+                model.app_enabled = doc.get("app", "enabled") == Some("true");
+                if doc.get("meta", "type") == Some("app") {
+                    // An App is its code and nothing of a request.
+                    return Model {
+                        name: model.name,
+                        seq: model.seq,
+                        tags: model.tags,
+                        protocol: "app".to_string(),
+                        app_code: model.app_code,
+                        ..Model::default()
+                    };
                 }
                 model.assertions = doc.assertions();
                 model.settings = SETTINGS

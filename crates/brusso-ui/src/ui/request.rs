@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 
 use brusso_bru::{Document, Item, KeyValue};
 use brusso_run::{
+    ai::{describe as ai_describe, Kind as AiKind},
     collection::{self, Collection},
     config::HistoryEntry,
     edit,
     examples::{self, Example},
     graphql::{self, Schema},
+    report::ReportOptions,
     Outcome,
 };
 use std::{sync::Arc, time::Instant};
@@ -39,6 +41,7 @@ use brusso_http::{Response, StreamEvent};
 mod socket;
 
 use super::{
+    ai,
     auth::{self, Kind},
     code, dialogs,
     multipart::MultipartEditor,
@@ -1830,11 +1833,76 @@ impl RequestPanel {
         v_flex().size_full().child(content).into_any_element()
     }
 
+    /// The request as it is told to an AI model.
+    pub fn describe(&self, with_response: bool, masking: &ReportOptions) -> String {
+        let response = with_response
+            .then(|| self.received().and_then(|o| o.response.as_ref()))
+            .flatten();
+        let body = response.map(|r| r.text().to_string());
+        let response = response
+            .zip(body.as_deref())
+            .map(|(r, body)| (r.status, r.headers.as_slice(), body));
+        ai_describe(&self.doc, response, masking)
+    }
+
+    /// The text of a script or documentation block as edited.
+    pub fn text_of(&self, block: &str) -> String {
+        self.doc.text_block(block).unwrap_or_default().to_string()
+    }
+
+    /// Puts `text` into a script or documentation block; it is saved with the
+    /// request, not before.
+    pub fn put_text(
+        &mut self,
+        block: &'static str,
+        text: &str,
+        append: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let old = self.text_of(block);
+        let text = if append && !old.trim().is_empty() {
+            format!("{}\n\n{text}", old.trim_end())
+        } else {
+            text.to_string()
+        };
+        let (editor, tab) = match block {
+            "script:pre-request" => (self.pre_script.clone(), RequestTab::Script),
+            "script:post-response" => (self.post_script.clone(), RequestTab::Script),
+            "tests" => (self.tests.clone(), RequestTab::Tests),
+            _ => (self.docs.clone(), RequestTab::Docs),
+        };
+        draft::set_text(&mut self.doc, block, &text);
+        editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
+        self.request_tab = tab;
+        cx.notify();
+    }
+
+    fn ask_ai(&mut self, kind: AiKind, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = cx.entity();
+        let session = self.session.clone();
+        // The window reads this panel, which is busy right now.
+        cx.defer_in(window, move |_, window, cx| {
+            ai::open(panel, session, kind, window, cx)
+        });
+    }
+
     fn request_content(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let section = |title: &'static str| div().pt_2().pb_1().text_color(muted).child(title);
         let code = |state: &Entity<EditorState>| {
             div().flex_1().min_h_0().child(Editor::new(state).h_full())
+        };
+        let assistant = |kind: AiKind, cx: &mut Context<Self>| {
+            h_flex().justify_end().pb_1().child(
+                Button::new("ask-ai")
+                    .ghost()
+                    .small()
+                    .label("Write with AI…")
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.ask_ai(kind, window, cx)),
+                    ),
+            )
         };
         match self.request_tab {
             RequestTab::Params => v_flex()
@@ -1855,6 +1923,7 @@ impl RequestPanel {
             RequestTab::Auth => self.auth_tab(cx),
             RequestTab::Script => v_flex()
                 .size_full()
+                .child(assistant(AiKind::PostResponse, cx))
                 .child(section("Pre-request"))
                 .child(code(&self.pre_script))
                 .child(section("Post-response"))
@@ -1866,10 +1935,12 @@ impl RequestPanel {
                 .into_any_element(),
             RequestTab::Tests => v_flex()
                 .size_full()
+                .child(assistant(AiKind::Tests, cx))
                 .child(code(&self.tests))
                 .into_any_element(),
             RequestTab::Docs => v_flex()
                 .size_full()
+                .child(assistant(AiKind::Docs, cx))
                 .child(code(&self.docs))
                 .into_any_element(),
             RequestTab::Settings => v_flex()

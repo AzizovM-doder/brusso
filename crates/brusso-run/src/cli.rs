@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 use brusso_bru::{Environment, KeyValue};
@@ -13,6 +14,7 @@ use crate::config::{GlobalEnvironment, Store};
 use crate::docs::DocsOptions;
 use crate::inherit::Chain;
 use crate::report::{self, ReportOptions, Status, Summary};
+use crate::secrets::Source;
 use crate::{data, requests_in, run_all, Context, Progress, RunItem, RunOptions};
 
 pub const USAGE: &str = "\
@@ -31,6 +33,7 @@ A folder runs its own requests; add -r for the folders inside it.
   --iteration-count N        run N times
   --delay MS                 pause between requests
   --bail                     stop at the first failure
+  --secrets-env-file FILE    keys for the environment's secret manager
   --tags A,B                 only requests with one of these tags
   --exclude-tags A,B         skip requests with one of these tags
   --tests-only               only requests with tests or assertions
@@ -69,6 +72,7 @@ struct Args {
     global_env_vars: Vec<(String, String)>,
     recursive: bool,
     data: Option<PathBuf>,
+    secrets_env_file: Option<PathBuf>,
     iterations: usize,
     delay: Duration,
     bail: bool,
@@ -127,6 +131,7 @@ fn parse(args: Vec<String>) -> Result<Args, Failure> {
             "-h" | "--help" => parsed.help = true,
             "-r" => parsed.recursive = true,
             "--env" => parsed.env = Some(value()?),
+            "--secrets-env-file" => parsed.secrets_env_file = Some(value()?.into()),
             "--env-var" => parsed.env_vars.push(pair(&value()?)?),
             "--global-env" => parsed.global_env = Some(value()?),
             "--global-env-var" => parsed.global_env_vars.push(pair(&value()?)?),
@@ -286,6 +291,30 @@ fn context(
             .ok_or_else(|| Failure(NO_ENVIRONMENT, format!("no environment named {name}")))?;
         context.env_name = Some(name.clone());
         environment = resolved.environment;
+        let external = collection
+            .environments
+            .iter()
+            .find(|e| e.name == *name)
+            .and_then(|e| e.external.clone());
+        match (external, &args.secrets_env_file) {
+            (Some(external), Some(file)) => {
+                let file = std::path::absolute(file).unwrap_or_else(|_| file.clone());
+                let file = if file.is_file() {
+                    file
+                } else {
+                    return Err(Failure(
+                        NOT_FOUND,
+                        format!("secrets file not found: {}", file.display()),
+                    ));
+                };
+                context.external = Some(Arc::new(Source::new(external, file)));
+            }
+            (Some(_), None) => eprintln!(
+                "brusso: {name} takes secrets from a secret manager; \
+                 pass --secrets-env-file to fetch them"
+            ),
+            _ => {}
+        }
         // Secret values saved by the desktop application, parents first.
         let saved = store.secrets();
         for link in resolved.chain.iter().rev() {
@@ -431,6 +460,15 @@ fn execute(args: Args) -> Result<i32, Failure> {
         println!("No requests to run.");
     }
     let (context, secrets) = context(&collection, &Store::user(), &args)?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .map_err(|e| Failure(OTHER, format!("cannot start the runtime: {e}")))?;
+    // Fetched first, so that the output and reports can mask the values.
+    for error in runtime.block_on(context.fetch_secrets()) {
+        eprintln!("brusso: secret manager: {error}");
+    }
     let mut masking = args.report.clone();
     masking.secrets = ReportOptions::for_context(&context).secrets;
     masking.secrets.extend(secrets);
@@ -442,11 +480,6 @@ fn execute(args: Args) -> Result<i32, Failure> {
     };
     let iterations = options.total_iterations();
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .build()
-        .map_err(|e| Failure(OTHER, format!("cannot start the runtime: {e}")))?;
     let mut results: Vec<Progress> = Vec::new();
     let cancel = AtomicBool::new(false);
     runtime.block_on(run_all(&context, &items, &options, &cancel, |progress| {
@@ -590,4 +623,107 @@ fn generate_docs(args: Vec<String>) -> Result<i32, Failure> {
         .map_err(|e| Failure(OTHER, format!("cannot write {}: {e}", output.display())))?;
     println!("Wrote {}", output.display());
     Ok(0)
+}
+
+pub const MOCK_USAGE: &str = "\
+Usage: brusso mock [folder] [options]
+
+Serves the response examples of a collection on this computer until stopped.
+
+  --port N       port to listen on (default: 4000)
+  --delay MS     wait before every response
+
+The x-mock-response-name or x-mock-response-code header picks one example.
+";
+
+/// Runs with the arguments after `mock` and gives the exit code.
+pub fn mock(args: Vec<String>) -> i32 {
+    serve_mock(args).unwrap_or_else(|Failure(code, message)| {
+        eprintln!("brusso: {message}");
+        code
+    })
+}
+
+fn serve_mock(args: Vec<String>) -> Result<i32, Failure> {
+    let mut args = args.into_iter();
+    let (mut folder, mut port, mut delay) = (None, 4000u16, 0u64);
+    while let Some(arg) = args.next() {
+        let mut number = || {
+            args.next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .ok_or_else(|| Failure(OTHER, format!("{arg} needs a number")))
+        };
+        match arg.as_str() {
+            "-h" | "--help" => {
+                print!("{MOCK_USAGE}");
+                return Ok(0);
+            }
+            "--port" => {
+                port = u16::try_from(number()?)
+                    .map_err(|_| Failure(OTHER, "a port is at most 65535".to_string()))?
+            }
+            "--delay" => delay = number()?,
+            flag if flag.starts_with('-') => {
+                return Err(Failure(OTHER, format!("unknown option {flag}")))
+            }
+            path => folder = Some(PathBuf::from(path)),
+        }
+    }
+    let start = match folder {
+        Some(folder) => folder,
+        None => std::env::current_dir().map_err(|e| Failure(OTHER, e.to_string()))?,
+    };
+    let start = start
+        .canonicalize()
+        .map_err(|e| Failure(NOT_FOUND, format!("{}: {e}", start.display())))?;
+    let root = collection_root(&start).ok_or_else(|| {
+        Failure(
+            NOT_IN_COLLECTION,
+            "no bruno.json or opencollection.yml here or above".to_string(),
+        )
+    })?;
+    let collection =
+        Collection::open(&root).map_err(|e| Failure(OTHER, format!("cannot open: {e}")))?;
+    let (routes, problems) = crate::mock::routes(&collection);
+    for problem in problems {
+        eprintln!("brusso: {problem}");
+    }
+    if routes.is_empty() {
+        return Err(Failure(
+            NOT_FOUND,
+            "no request of this collection has a saved response example".to_string(),
+        ));
+    }
+    for route in &routes {
+        println!(
+            "{} {}  {} ({})",
+            route.method, route.path, route.example.name, route.example.status
+        );
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .map_err(|e| Failure(OTHER, format!("cannot start the runtime: {e}")))?;
+    runtime.block_on(async {
+        let log = |entry: &crate::mock::Entry| {
+            println!(
+                "{} {} -> {} {}",
+                entry.method,
+                entry.path,
+                entry.status,
+                entry.route.as_deref().unwrap_or("no match")
+            );
+        };
+        let server = crate::mock::Mock::start(
+            port,
+            routes,
+            Duration::from_millis(delay),
+            Some(Box::new(log)),
+        )
+        .await
+        .map_err(|e| Failure(OTHER, e))?;
+        println!("Mock server on {} (Ctrl+C stops it)", server.url());
+        std::future::pending::<Result<i32, Failure>>().await
+    })
 }

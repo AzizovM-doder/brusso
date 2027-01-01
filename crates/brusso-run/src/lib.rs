@@ -2,6 +2,8 @@
 //! inherited settings, scripts, sending, tests and the collection runner.
 //! There is no user interface here.
 
+pub mod ai;
+pub mod apps;
 pub mod cli;
 pub mod codegen;
 pub mod collection;
@@ -17,12 +19,15 @@ pub mod format;
 pub mod git;
 pub mod graphql;
 pub mod inherit;
+pub mod mock;
 pub mod network;
 pub mod port;
 pub mod protocols;
 pub mod report;
 mod runner;
 pub mod save;
+pub mod secrets;
+pub mod serve;
 pub mod yml;
 
 pub use brusso_script::{Log, TestResult};
