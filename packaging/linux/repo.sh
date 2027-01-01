@@ -51,7 +51,7 @@ cp "$packages"/*.deb "$out/deb/pool/main/"
 # dnf
 mkdir -p "$out/rpm"
 cp "$packages"/*.rpm "$out/rpm/"
-rpmsign --define "_gpg_name $key" --define "_gpg_digest_algo sha256" --addsign "$out"/rpm/*.rpm
+rpmsign --define "__gpg $(command -v gpg)" --define "_gpg_name $key" --define "_gpg_digest_algo sha256" --addsign "$out"/rpm/*.rpm
 createrepo_c "$out/rpm"
 gpg --batch --yes --local-user "$key" --digest-algo SHA256 \
     --armor --detach-sign --output "$out/rpm/repodata/repomd.xml.asc" "$out/rpm/repodata/repomd.xml"
