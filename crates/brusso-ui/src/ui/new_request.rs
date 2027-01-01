@@ -212,8 +212,10 @@ impl Render for Form {
 }
 
 /// Opens the window; `created` runs once the file exists.
+/// `kind` is the choice it opens on, counted from 0 as listed in the dialog.
 pub fn open(
     folder: PathBuf,
+    kind: usize,
     window: &mut Window,
     cx: &mut App,
     created: impl Fn(PathBuf, Option<String>, &mut Window, &mut App) + 'static,
@@ -224,7 +226,7 @@ pub fn open(
         .new(|cx| TextareaState::new(window, cx).placeholder("curl https://api.example.com/users"));
     let form = cx.new(|_| Form {
         folder,
-        kind: Kind::Http,
+        kind: KINDS.get(kind).map_or(Kind::Http, |k| k.0),
         method: "GET",
         name: name.clone(),
         url: url.clone(),

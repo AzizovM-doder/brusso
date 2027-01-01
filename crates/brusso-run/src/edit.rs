@@ -384,34 +384,86 @@ pub fn rename(path: &Path, name: &str) -> io::Result<PathBuf> {
 
 /// Copies a request next to itself.
 pub fn duplicate(file: &Path) -> io::Result<PathBuf> {
-    let (source, mut document) = read_source(file).map_err(io::Error::other)?;
-    let format = Format::of_file(file);
     let parent = file
         .parent()
         .ok_or_else(|| io::Error::other("nothing to copy"))?;
+    copy_request(file, parent)
+}
+
+/// Copies a request, or a folder with everything in it, into `folder`. The copy
+/// keeps its name unless something there has it, and goes to the end.
+pub fn copy_into(source: &Path, folder: &Path) -> io::Result<PathBuf> {
+    if !source.is_dir() {
+        return copy_request(source, folder);
+    }
+    if folder.canonicalize()?.starts_with(source.canonicalize()?) {
+        return Err(io::Error::other("a folder cannot hold a copy of itself"));
+    }
+    let stem = source
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .ok_or_else(|| io::Error::other("nothing to copy"))?;
+    let (suffix, target) = free_name(folder, &stem, "")?;
+    copy_tree(source, &target)?;
+    if !suffix.is_empty() {
+        let file = settings_file(&target, false)?;
+        let name = read_source(&file)
+            .ok()
+            .and_then(|(_, document)| document.name().map(str::to_string))
+            .unwrap_or(stem);
+        set_name(&file, &format!("{name}{suffix}"))?;
+    }
+    Ok(target)
+}
+
+/// `stem`, or `stem copy`, `stem copy 2` and so on, whichever is free.
+fn free_name(folder: &Path, stem: &str, extension: &str) -> io::Result<(String, PathBuf)> {
+    (0..1000)
+        .map(|n| {
+            let suffix = match n {
+                0 => String::new(),
+                1 => " copy".to_string(),
+                n => format!(" copy {n}"),
+            };
+            let target = folder.join(format!("{stem}{suffix}{extension}"));
+            (suffix, target)
+        })
+        .find(|(_, target)| !target.exists())
+        .ok_or_else(|| io::Error::other("too many copies"))
+}
+
+/// Copies a directory. Links are left out, so that nothing outside it is read.
+fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
+    fs::create_dir(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let to = target.join(entry.file_name());
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &to)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_request(file: &Path, folder: &Path) -> io::Result<PathBuf> {
+    let (source, mut document) = read_source(file).map_err(io::Error::other)?;
+    let format = Format::of_file(file);
     let stem = file
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     let name = document.name().unwrap_or(&stem).to_string();
-    let (number, target) = (1..1000)
-        .map(|n| {
-            let suffix = if n == 1 {
-                " copy".to_string()
-            } else {
-                format!(" copy {n}")
-            };
-            let target = parent.join(format!("{stem}{suffix}.{}", format.extension()));
-            (suffix, target)
-        })
-        .find(|(_, target)| !target.exists())
-        .ok_or_else(|| io::Error::other("too many copies"))?;
-    draft::set_field(&mut document, "meta", "name", &format!("{name}{number}"));
+    let extension = format!(".{}", format.extension());
+    let (suffix, target) = free_name(folder, &stem, &extension)?;
+    draft::set_field(&mut document, "meta", "name", &format!("{name}{suffix}"));
     draft::set_field(
         &mut document,
         "meta",
         "seq",
-        &next_seq(parent, format).to_string(),
+        &next_seq(folder, format).to_string(),
     );
     let text = save::render(file, &document, &source).map_err(io::Error::other)?;
     create(&target, &text)?;

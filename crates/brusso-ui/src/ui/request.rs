@@ -40,6 +40,7 @@ use brusso_http::{Response, StreamEvent};
 mod complete;
 mod socket;
 
+use super::icons::icon;
 use super::{
     ai,
     auth::{self, Kind},
@@ -698,6 +699,14 @@ impl RequestPanel {
         self.doc != self.original
     }
 
+    /// What the tab writes before the name: the method, or "GQL".
+    pub(super) fn tab_method(&self) -> Option<String> {
+        if self.doc.get("meta", "type") == Some("graphql") {
+            return Some("GQL".to_string());
+        }
+        self.method()
+    }
+
     pub fn method(&self) -> Option<String> {
         self.doc.method()
     }
@@ -974,17 +983,18 @@ impl RequestPanel {
             *self.known.0.borrow_mut() = context.variable_list(&self.path, &self.doc);
         }
         self.variables_key = Some(key);
-        let (accent, red) = (
-            cx.theme().primary,
-            theme::status_color(500, cx.theme().is_dark()),
+        let dark = cx.theme().is_dark();
+        let (known, missing) = (
+            theme::variable_color(true, dark),
+            theme::variable_color(false, dark),
         );
         let text = self.url.read(cx).value();
-        let decorations = self.known.decorations(&text, accent, red);
+        let decorations = self.known.decorations(&text, known, missing);
         self.url
             .update(cx, |input, cx| input.set_decorations(decorations, cx));
         for (editor, marks) in &self.marks {
             let text = editor.read(cx).value();
-            marks.set(self.known.decorations(&text, accent, red), cx);
+            marks.set(self.known.decorations(&text, known, missing), cx);
         }
         let _ = window;
     }
@@ -1165,7 +1175,7 @@ impl RequestPanel {
         );
     }
 
-    fn show_examples(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_examples(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_edited() {
             self.response_message = Some("Save the request first (Ctrl+S).".to_string());
             cx.notify();
@@ -1276,7 +1286,7 @@ impl RequestPanel {
         cx.notify();
     }
 
-    fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.session.read(cx).context() {
             Ok(context) => code::open(context, self.path.clone(), self.doc.clone(), window, cx),
             Err(error) => {
@@ -1286,39 +1296,35 @@ impl RequestPanel {
         }
     }
 
-    /// The variables the request uses, under the address.
+    /// The variables the request uses that have no value, under the address.
+    /// A click gives one.
     fn variable_strip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let text = self.doc.to_bru().unwrap_or_default();
+        let list = self.known.0.borrow();
         let mut names: Vec<&str> = Vec::new();
         for placeholder in vars::placeholders(&text) {
-            if !names.contains(&placeholder.name) {
+            if !names.contains(&placeholder.name)
+                && matches!(Known::meaning(&list, placeholder.name), Meaning::Unknown)
+            {
                 names.push(placeholder.name);
             }
         }
         if names.is_empty() {
             return None;
         }
-        let muted = cx.theme().muted_foreground;
-        let red = theme::status_color(500, cx.theme().is_dark());
-        let list = self.known.0.borrow();
+        let red = theme::variable_color(false, cx.theme().is_dark());
         let chips: Vec<_> = names
             .into_iter()
             .take(12)
             .enumerate()
             .map(|(index, name)| {
-                let (text, missing) = match Known::meaning(&list, name) {
-                    Meaning::Value(v) => (format!("{name} = {}", vars::shown(v)), false),
-                    Meaning::Generated => (format!("{name}: generated"), false),
-                    Meaning::Asked => (format!("{name}: asked on send"), false),
-                    Meaning::Unknown => (format!("{name}: not set"), true),
-                };
                 let name = name.to_string();
                 Button::new(("variable", index))
                     .ghost()
                     .xsmall()
-                    .text_color(if missing { red } else { muted })
+                    .text_color(red)
                     .tooltip("Set in the chosen environment")
-                    .label(text)
+                    .label(format!("{name}: not set"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.ask_variable(name.clone(), window, cx)
                     }))
@@ -1327,7 +1333,7 @@ impl RequestPanel {
         Some(
             h_flex()
                 .px(r(16.))
-                .pb(r(8.))
+                .pb(r(4.))
                 .gap(r(4.))
                 .flex_wrap()
                 .children(chips),
@@ -2055,13 +2061,13 @@ impl RequestPanel {
         let mut tab = bruno::Tab::new(label);
         tab.mark = match (count, marked) {
             (0, false) => None,
-            (0, true) => Some("●".into()),
-            (n, _) => Some(n.to_string().into()),
+            (0, true) => Some(bruno::Mark::Dot),
+            (n, _) => Some(bruno::Mark::Count(n.to_string().into())),
         };
         tab
     }
 
-    fn request_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn request_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = if self.kind == FileKind::Request {
             REQUEST_TABS
         } else {
@@ -2143,7 +2149,7 @@ impl RequestPanel {
                 .map(|&(tab, label)| self.tab_label(tab, label))
                 .collect(),
             selected,
-            true,
+            window,
             cx,
             move |index, _, cx| {
                 if let Some(&(tab, _)) = tabs.get(index) {
@@ -2176,9 +2182,10 @@ impl RequestPanel {
             )
     }
 
-    fn response_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn response_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let dark = cx.theme().is_dark();
+        let colors = theme::colors(dark);
         let red = theme::status_color(500, dark);
         let pane = v_flex().size_full();
         let message = |text: String, color| {
@@ -2189,25 +2196,8 @@ impl RequestPanel {
         };
         let done = match &self.exchange {
             Exchange::Idle => {
-                return pane.child(
-                    v_flex()
-                        .size_full()
-                        .items_center()
-                        .justify_center()
-                        .gap_1()
-                        .text_color(muted)
-                        .child("Press Send to see the response.")
-                        .child("Ctrl+Enter  send    Ctrl+S  save    Ctrl+J  layout")
-                        .child(
-                            Button::new("idle-examples")
-                                .ghost()
-                                .xsmall()
-                                .label("Response examples")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.show_examples(window, cx)
-                                })),
-                        ),
-                )
+                let vertical = self.session.read(cx).settings.vertical;
+                return pane.child(response_placeholder(vertical, dark));
             }
             Exchange::Sending(_) => {
                 let Some(live) = &self.live else {
@@ -2248,6 +2238,7 @@ impl RequestPanel {
         };
         let outcome = &done.outcome;
 
+        let headers = outcome.response.as_ref().map_or(0, |r| r.headers.len());
         let results = outcome.results().count();
         let passed = outcome.results().filter(|r| r.passed()).count();
         let selected = RESPONSE_TABS
@@ -2265,15 +2256,18 @@ impl RequestPanel {
                         ResponseTab::Timeline => "Timeline",
                         ResponseTab::Tests => "Tests",
                     });
+                    if tab == ResponseTab::Headers && headers > 0 {
+                        item.mark = Some(bruno::Mark::Count(headers.to_string().into()));
+                    }
                     if tab == ResponseTab::Tests && results > 0 {
-                        item.mark = Some(format!("{passed}/{results}").into());
+                        item.mark = Some(bruno::Mark::Count(format!("{passed}/{results}").into()));
                     }
                     item
                 })
                 .into_iter()
                 .collect(),
             selected,
-            true,
+            window,
             cx,
             move |index, _, cx| {
                 if let Some(&tab) = RESPONSE_TABS.get(index) {
@@ -2327,16 +2321,30 @@ impl RequestPanel {
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme::status_color(received.status, dark))
+                        .text_color(theme::variable_color(
+                            (100..300).contains(&received.status),
+                            dark,
+                        ))
                         .child(format!("{} {}", received.status, received.status_text)),
                 )
-                .child(div().child(format!("{} ms", received.elapsed_ms())))
-                .child(div().child(response::format_size(received.size())))
                 .child(
-                    Button::new("response-more")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Ellipsis)
+                    div()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme::hex(colors.heading))
+                        .child(response::format_duration(received.elapsed_ms())),
+                )
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme::hex(colors.heading))
+                        .child(response::format_size(received.size())),
+                )
+                .child(
+                    bruno::action("response-more", "dots")
+                        .w(r(20.))
+                        .border_1()
+                        .border_color(theme::hex(colors.border))
+                        .rounded(gpui::px(4.))
                         .dropdown_menu(move |menu, _, _| {
                             let (copy, save, clear) =
                                 (for_more.clone(), for_more.clone(), for_more.clone());
@@ -2458,24 +2466,42 @@ impl RequestPanel {
                     )
                     .into_any_element(),
                 ResponseTab::Response => problems().into_any_element(),
-                ResponseTab::Headers => v_flex()
-                    .children(outcome.response.iter().flat_map(|r| &r.headers).map(
-                        |(name, value)| {
-                            h_flex()
-                                .gap_2()
-                                .py_0p5()
-                                .items_start()
-                                .child(div().w(r(180.)).flex_shrink_0().child(name.clone()))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_color(muted)
-                                        .child(value.clone()),
-                                )
-                        },
-                    ))
-                    .into_any_element(),
+                ResponseTab::Headers => {
+                    let line = theme::hex(colors.table_border);
+                    let cell = || div().px(r(8.)).py(r(5.)).min_w_0();
+                    let row = |name: SharedString, value: SharedString| {
+                        h_flex()
+                            .items_stretch()
+                            .border_b_1()
+                            .border_color(line)
+                            .child(
+                                cell()
+                                    .w(gpui::relative(0.35))
+                                    .flex_shrink_0()
+                                    .border_r_1()
+                                    .border_color(line)
+                                    .child(name),
+                            )
+                            .child(cell().flex_1().child(value))
+                    };
+                    v_flex()
+                        .border_1()
+                        .border_b_0()
+                        .border_color(line)
+                        .text_size(r(theme::SMALL))
+                        .child(
+                            row("Name".into(), "Value".into())
+                                .bg(theme::hex(colors.sidebar))
+                                .text_color(theme::hex(colors.heading))
+                                .font_weight(gpui::FontWeight::MEDIUM),
+                        )
+                        .children(
+                            outcome.response.iter().flat_map(|r| &r.headers).map(
+                                |(name, value)| row(name.clone().into(), value.clone().into()),
+                            ),
+                        )
+                        .into_any_element()
+                }
                 ResponseTab::Timeline => v_flex()
                     .gap_2()
                     .child(problems())
@@ -2580,6 +2606,55 @@ impl RequestPanel {
     }
 }
 
+/// What Bruno shows before the first answer: its paper plane and three keys.
+fn response_placeholder(vertical: bool, dark: bool) -> impl IntoElement {
+    let colors = theme::colors(dark);
+    let plane = theme::hex(if dark { 0x666666 } else { 0xe5e5e5 });
+    let keys = [
+        ("Send Request", "Ctrl + Enter"),
+        ("New Request", "Ctrl + N"),
+        ("Edit Environments", "Ctrl + E"),
+    ];
+    let column = |right: bool| {
+        v_flex()
+            .flex_1()
+            .px(r(4.))
+            .when(right, |this| this.items_end())
+            .children(keys.map(|(label, key)| {
+                div()
+                    .px(r(4.))
+                    .py(r(8.))
+                    .child(if right { label } else { key })
+            }))
+    };
+    v_flex()
+        .size_full()
+        .overflow_hidden()
+        .text_color(theme::hex(colors.foreground))
+        .map(|this| {
+            if vertical {
+                this.justify_center().p(r(16.))
+            } else {
+                // A fifth of the width, as `padding-top: 20%` gives.
+                this.pt(r(96.))
+            }
+        })
+        .child(
+            h_flex().justify_center().child(
+                icon("send-thin")
+                    .size(r(if vertical { 80. } else { 150. }))
+                    .text_color(plane),
+            ),
+        )
+        .child(
+            h_flex()
+                .items_start()
+                .mt(r(if vertical { 8. } else { 16. }))
+                .child(column(true))
+                .child(column(false)),
+        )
+}
+
 /// The image kinds that can be drawn.
 fn image_format(content_type: &str) -> Option<ImageFormat> {
     match content_type
@@ -2657,7 +2732,7 @@ impl Render for RequestPanel {
                     div()
                         .flex_1()
                         .min_h_0()
-                        .child(self.socket_view(socket, vertical, cx)),
+                        .child(self.socket_view(socket, vertical, window, cx)),
                 )
                 .into_any_element();
         }
@@ -2678,11 +2753,11 @@ impl Render for RequestPanel {
                     h_resizable("split")
                 };
                 split
-                    .child(resizable_panel().child(self.request_pane(cx)))
-                    .child(resizable_panel().child(self.response_pane(cx)))
+                    .child(resizable_panel().child(self.request_pane(window, cx)))
+                    .child(resizable_panel().child(self.response_pane(window, cx)))
                     .into_any_element()
             } else {
-                self.request_pane(cx).into_any_element()
+                self.request_pane(window, cx).into_any_element()
             }))
             .into_any_element()
     }

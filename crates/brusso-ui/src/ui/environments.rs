@@ -475,7 +475,7 @@ impl EnvEditor {
         }
     }
 
-    fn switch(&mut self, global: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn switch(&mut self, global: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.global != global && (!self.edited || self.save(cx)) {
             self.global = global;
             let current = if global {
@@ -715,13 +715,13 @@ impl EnvEditor {
     }
 
     /// The Variables and Secrets tabs with their table, and Save below.
-    fn details(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn details(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let secrets = !self.global || self.shared;
         let secret_tab = secrets && self.secret_tab;
         let count = |editor: &Entity<RowsEditor>, cx: &Context<Self>| {
             let filled = editor.read(cx).values(cx).len();
-            (filled > 0).then(|| SharedString::from(filled.to_string()))
+            (filled > 0).then(|| bruno::Mark::Count(filled.to_string().into()))
         };
         let mut tabs = vec![bruno::Tab {
             label: "Variables".into(),
@@ -738,7 +738,7 @@ impl EnvEditor {
             "environment-tabs",
             tabs,
             usize::from(secret_tab),
-            false,
+            window,
             cx,
             move |index, _, cx| {
                 view.update(cx, |this, cx| {
@@ -808,7 +808,7 @@ impl EnvEditor {
 }
 
 impl Render for EnvEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let red = theme::status_color(500, cx.theme().is_dark());
         let list = self.list(cx);
@@ -832,7 +832,7 @@ impl Render for EnvEditor {
                 ),
                 Some(name) => {
                     let heading = self.heading(&name, cx);
-                    this.child(heading).child(self.details(cx))
+                    this.child(heading).child(self.details(window, cx))
                 }
             });
 

@@ -18,9 +18,18 @@ pub struct DisplayBody {
 pub fn format_size(bytes: usize) -> String {
     const KB: f64 = 1024.0;
     match bytes {
-        0..1024 => format!("{bytes} B"),
-        1024..1_048_576 => format!("{:.2} KB", bytes as f64 / KB),
-        _ => format!("{:.2} MB", bytes as f64 / (KB * KB)),
+        0..1024 => format!("{bytes}B"),
+        1024..1_048_576 => format!("{:.2}KB", bytes as f64 / KB),
+        _ => format!("{:.2}MB", bytes as f64 / (KB * KB)),
+    }
+}
+
+/// A time as Bruno writes it: "15ms", or "1.23s" from a second up.
+pub fn format_duration(ms: u128) -> String {
+    if ms < 1000 {
+        format!("{ms}ms")
+    } else {
+        format!("{:.2}s", ms as f64 / 1000.)
     }
 }
 

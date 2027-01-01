@@ -2,8 +2,10 @@
 //! `chrome` (title and status bar), `sidebar` and `main_area`.
 
 mod chrome;
+mod env_selector;
 mod main_area;
 mod sidebar;
+mod start_page;
 
 use crate::ui::bruno::BrunoDialog as _;
 use std::collections::{HashMap, HashSet};
@@ -34,7 +36,7 @@ use super::{
     SelectTab, SendRequest, ToggleOrientation, ToggleSidebar, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::collection::{self, Collection, Row, RowKind};
-use brusso_run::{discover, edit};
+use brusso_run::{config::ThemeChoice, discover, edit};
 
 const SAVE_ENVIRONMENT_FIRST: &str = "Save the environment before changing collections.";
 
@@ -68,6 +70,13 @@ enum Command {
     Rename,
     Duplicate,
     Delete,
+    Copy,
+    Paste,
+    Code,
+    Examples,
+    Reveal,
+    Collapse,
+    Export,
 }
 
 pub struct BrussoApp {
@@ -91,8 +100,15 @@ pub struct BrussoApp {
     mocks: HashMap<PathBuf, Entity<mock::MockView>>,
     message: Option<String>,
     search_open: bool,
+    /// The environment panel: whether it is open, which tab it shows and the
+    /// text that narrows its list.
+    env_open: bool,
+    env_global_tab: bool,
+    env_search: Entity<InputState>,
     /// Where a dragged line of the tree would land.
     drop_at: Option<(PathBuf, sidebar::Zone)>,
+    /// The request or folder that "Copy" took, for "Paste".
+    copied: Option<PathBuf>,
     /// Files whose tabs were closed, newest last.
     closed: Vec<(PathBuf, FileKind)>,
     _subscriptions: Vec<Subscription>,
@@ -199,9 +215,15 @@ pub fn bind_actions(view: &Entity<BrussoApp>, window: AnyWindowHandle, cx: &mut 
     on_action::<Preferences>(view, window, cx, |this, _, window, cx| {
         this.open_settings(window, cx)
     });
-    on_action::<ZoomIn>(view, window, cx, |this, _, _, cx| this.zoom(1, cx));
-    on_action::<ZoomOut>(view, window, cx, |this, _, _, cx| this.zoom(-1, cx));
-    on_action::<ZoomReset>(view, window, cx, |this, _, _, cx| this.zoom(0, cx));
+    on_action::<ZoomIn>(view, window, cx, |this, _, window, cx| {
+        this.zoom(1, window, cx)
+    });
+    on_action::<ZoomOut>(view, window, cx, |this, _, window, cx| {
+        this.zoom(-1, window, cx)
+    });
+    on_action::<ZoomReset>(view, window, cx, |this, _, window, cx| {
+        this.zoom(0, window, cx)
+    });
     on_action::<GlobalSearch>(view, window, cx, |this, _, window, cx| {
         this.open_search(window, cx)
     });
@@ -289,7 +311,16 @@ impl BrussoApp {
     pub fn new(folder: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = cx.new(|_| Session::new());
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let env_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search environments..."));
         let subscriptions = vec![
+            // The computer changed between light and dark.
+            cx.observe_window_appearance(window, |this, window, cx| this.restyle(window, cx)),
+            cx.subscribe(&env_search, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.refresh_rows(cx);
@@ -304,7 +335,7 @@ impl BrussoApp {
             }),
         ];
         let settings = session.read(cx).settings.clone();
-        theme::apply(settings.dark, settings.zoom, cx);
+        theme::follow(settings.theme, settings.zoom, window, cx);
         let message = session.read(cx).client_error.clone();
         let mut this = BrussoApp {
             session,
@@ -322,7 +353,11 @@ impl BrussoApp {
             mocks: HashMap::new(),
             message,
             search_open: false,
+            env_open: false,
+            env_global_tab: false,
+            env_search,
             drop_at: None,
+            copied: None,
             closed: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -964,6 +999,14 @@ impl BrussoApp {
         cx.notify();
     }
 
+    fn select_environment_named(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        let index = self.collection.as_ref().and_then(|c| {
+            name.as_ref()
+                .and_then(|name| c.environments.iter().position(|e| &e.name == name))
+        });
+        self.select_environment(index, cx);
+    }
+
     fn select_global(&mut self, name: Option<String>, cx: &mut Context<Self>) {
         self.session.update(cx, |session, cx| {
             session.choose_global(name);
@@ -972,42 +1015,28 @@ impl BrussoApp {
         cx.notify();
     }
 
-    fn collapse_all(&mut self, cx: &mut Context<Self>) {
+    /// Takes every collection out of the sidebar, keeping those with edits.
+    fn close_all_collections(&mut self, cx: &mut Context<Self>) {
+        let roots: Vec<PathBuf> = self.collections.iter().map(|c| c.root.clone()).collect();
+        for root in roots {
+            self.close_collection(&root, cx);
+        }
+    }
+
+    /// Folds a collection and every folder in it.
+    fn collapse_in(&mut self, root: &Path, cx: &mut Context<Self>) {
         let folders: Vec<PathBuf> = self
             .collections
             .iter()
+            .filter(|c| c.root == root)
             .flat_map(|c| c.rows(&HashSet::new()))
             .filter(|row| matches!(row.kind, RowKind::Folder { .. }))
             .map(|row| row.path)
+            .chain([root.to_path_buf()])
             .collect();
-        self.collapsed.extend(folders);
-        self.collapsed
-            .extend(self.collections.iter().map(|c| c.root.clone()));
-        self.session.update(cx, |session, _| {
-            session.settings.expanded.clear();
-            let _ = session.store.save_settings(&session.settings);
-        });
-        self.refresh_rows(cx);
-        cx.notify();
-    }
-
-    fn expand_all(&mut self, cx: &mut Context<Self>) {
-        self.collapsed.clear();
-        let folders: Vec<PathBuf> = self
-            .collections
-            .iter()
-            .flat_map(|c| {
-                c.rows(&HashSet::new())
-                    .into_iter()
-                    .filter(|row| matches!(row.kind, RowKind::Folder { .. }))
-                    .map(|row| row.path)
-                    .chain([c.root.clone()])
-            })
-            .collect();
-        self.session.update(cx, |session, _| {
-            session.settings.expanded.extend(folders);
-            let _ = session.store.save_settings(&session.settings);
-        });
+        for folder in folders {
+            self.set_open(folder, false, cx);
+        }
         self.refresh_rows(cx);
         cx.notify();
     }
@@ -1182,6 +1211,14 @@ impl BrussoApp {
             self.environments = Some(editor);
         }
         self.show(TabKey::Environments, cx);
+    }
+
+    /// The environments view with the global ones in it.
+    fn open_global_environments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_environments(window, cx);
+        if let Some(editor) = self.environments.clone() {
+            editor.update(cx, |editor, cx| editor.switch(true, window, cx));
+        }
     }
 
     fn open_runner(
@@ -1469,6 +1506,37 @@ impl BrussoApp {
                 git::open(root, changed, window, cx)
             }
             Command::Close => {}
+            Command::Reveal => cx.reveal_path(&path),
+            Command::Copy => self.copied = Some(path),
+            Command::Paste => {
+                let folder = if path.is_dir() {
+                    path
+                } else {
+                    path.parent().map(Path::to_path_buf).unwrap_or(root)
+                };
+                let Some(source) = self.copied.clone() else {
+                    self.message = Some("Copy a request or a folder first.".to_string());
+                    cx.notify();
+                    return;
+                };
+                self.collapsed.remove(&folder);
+                let pasted = edit::copy_into(&source, &folder).map(|_| ());
+                self.report(pasted, cx);
+            }
+            Command::Code | Command::Examples => {
+                self.open_file(path, FileKind::Request, window, cx);
+                if let Some(panel) = self.active_panel() {
+                    panel.update(cx, |panel, cx| {
+                        if command == Command::Code {
+                            panel.show_code(window, cx)
+                        } else {
+                            panel.show_examples(window, cx)
+                        }
+                    });
+                }
+            }
+            Command::Collapse => self.collapse_in(&path, cx),
+            Command::Export => self.export_collection(window, cx),
             Command::Run => {
                 if path.is_dir() {
                     let folder = (path != root).then_some(path);
@@ -1489,10 +1557,16 @@ impl BrussoApp {
                 self.message = Some("Save or close the edited tabs first.".to_string());
                 cx.notify();
             }
-            Command::Duplicate => match edit::duplicate(&path) {
+            Command::Duplicate => match path
+                .parent()
+                .ok_or_else(|| std::io::Error::other("nothing to copy"))
+                .and_then(|parent| edit::copy_into(&path, parent))
+            {
                 Ok(copy) => {
                     self.report(Ok(()), cx);
-                    self.open_file(copy, FileKind::Request, window, cx);
+                    if copy.is_file() {
+                        self.open_file(copy, FileKind::Request, window, cx);
+                    }
                 }
                 Err(error) => self.report(Err(error), cx),
             },
@@ -1554,18 +1628,34 @@ impl BrussoApp {
     }
 
     fn new_request(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_request_as(folder, 0, window, cx)
+    }
+
+    fn new_request_as(
+        &mut self,
+        folder: PathBuf,
+        kind: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let this = cx.entity();
-        new_request::open(folder.clone(), window, cx, move |file, note, window, cx| {
-            this.update(cx, |this, cx| {
-                this.set_open(folder.clone(), true, cx);
-                this.report(Ok(()), cx);
-                this.open_file(file, FileKind::Request, window, cx);
-                if note.is_some() {
-                    this.message = note;
-                    cx.notify();
-                }
-            })
-        });
+        new_request::open(
+            folder.clone(),
+            kind,
+            window,
+            cx,
+            move |file, note, window, cx| {
+                this.update(cx, |this, cx| {
+                    this.set_open(folder.clone(), true, cx);
+                    this.report(Ok(()), cx);
+                    this.open_file(file, FileKind::Request, window, cx);
+                    if note.is_some() {
+                        this.message = note;
+                        cx.notify();
+                    }
+                })
+            },
+        );
     }
 
     fn step_tab(&mut self, by: usize, cx: &mut Context<Self>) {
@@ -1667,24 +1757,28 @@ impl BrussoApp {
         });
     }
 
-    fn set_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
+    fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
         self.session.update(cx, |session, _| {
-            session.settings.dark = dark;
+            session.settings.theme = choice;
             let _ = session.store.save_settings(&session.settings);
         });
-        let zoom = self.session.read(cx).settings.zoom;
-        theme::apply(dark, zoom, cx);
+        self.restyle(window, cx);
+    }
+
+    /// Draws again in the chosen theme and size.
+    fn restyle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = &self.session.read(cx).settings;
+        let (choice, zoom) = (settings.theme, settings.zoom);
+        theme::follow(choice, zoom, window, cx);
         cx.notify();
     }
 
-    fn zoom(&mut self, steps: i32, cx: &mut Context<Self>) {
+    fn zoom(&mut self, steps: i32, window: &mut Window, cx: &mut Context<Self>) {
         self.session.update(cx, |session, _| {
             session.settings.zoom = session.settings.zoomed(steps);
             let _ = session.store.save_settings(&session.settings);
         });
-        let settings = &self.session.read(cx).settings;
-        theme::apply(settings.dark, settings.zoom, cx);
+        self.restyle(window, cx);
         cx.refresh_windows();
-        cx.notify();
     }
 }

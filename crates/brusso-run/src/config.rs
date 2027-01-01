@@ -27,10 +27,31 @@ pub struct HistoryEntry {
     pub request: PathBuf,
 }
 
+/// Light, dark, or whatever the computer is set to, which is Bruno's start.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeChoice {
+    /// Whether to draw dark, given what the computer asks for.
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            ThemeChoice::System => system_dark,
+            ThemeChoice::Light => false,
+            ThemeChoice::Dark => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
-    pub dark: bool,
+    pub theme: ThemeChoice,
     pub verify_tls: bool,
     /// 0 means no limit.
     pub timeout_ms: u64,
@@ -68,7 +89,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            dark: false,
+            theme: ThemeChoice::System,
             verify_tls: true,
             timeout_ms: 0,
             proxy: String::new(),

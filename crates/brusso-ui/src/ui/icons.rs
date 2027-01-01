@@ -47,6 +47,37 @@ macro_rules! tabler {
 
 tabler![
     "app-window",
+    "dots-vertical",
+    "checks",
+    "lock",
+    "git-branch",
+    "files",
+    "plug-connected",
+    "api",
+    "terminal-2",
+    "square-x",
+    "sidebar-open",
+    "sidebar-closed",
+    "server-2",
+    "refresh",
+    "palette",
+    "notes",
+    "network",
+    "list",
+    "layout-rows",
+    "layout-columns",
+    "home",
+    "folders",
+    "folder-off",
+    "clock",
+    "clear-all",
+    "category",
+    "bug",
+    "bottombar-open",
+    "bottombar-closed",
+    "book",
+    "alert-triangle",
+    "alert-circle",
     "arrow-down",
     "arrow-left",
     "arrow-right",
@@ -139,6 +170,7 @@ tabler![
     "search-sm",
     "search",
     "send",
+    "send-thin",
     "server",
     "settings-2",
     "settings-gear",
@@ -177,6 +209,9 @@ impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some((_, bytes)) = TABLER.iter().find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        if path == "icons/logo.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../../assets/logo.svg"))));
         }
         match Extra.load(path)? {
             Some(found) => Ok(Some(found)),

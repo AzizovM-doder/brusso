@@ -78,7 +78,9 @@ pub(super) fn badge(method: Option<&str>, broken: bool, dark: bool) -> gpui::Div
         (_, true) => "ERR".to_string(),
         (Some("DELETE"), _) => "DEL".to_string(),
         (Some("OPTIONS"), _) => "OPT".to_string(),
-        (Some(m), _) => m.chars().take(5).collect(),
+        (Some("gRPC"), _) => "GRPC".to_string(),
+        (Some(m), _) if m.chars().count() > 5 => m.chars().take(3).collect(),
+        (Some(m), _) => m.to_string(),
         (None, _) => "—".to_string(),
     };
     let color = if broken {
@@ -118,48 +120,68 @@ impl BrussoApp {
         mut menu: PopupMenu,
     ) -> PopupMenu {
         let app = !folder && !root && brusso_run::apps::read(&path).is_ok_and(|a| a.standalone);
-        let entries: &[(&str, Command)] = if app {
+        // Bruno's menus, in its order; `None` is a line between two groups.
+        let entries: &[Option<(&str, Command)>] = if app {
             &[
-                ("Edit and open", Command::App),
-                ("Rename", Command::Rename),
-                ("Duplicate", Command::Duplicate),
-                ("Delete", Command::Delete),
+                Some(("Edit and open", Command::App)),
+                Some(("Clone", Command::Duplicate)),
+                Some(("Rename", Command::Rename)),
+                Some(("Show in folder", Command::Reveal)),
+                None,
+                Some(("Delete", Command::Delete)),
             ]
         } else if root {
             &[
-                ("New request", Command::NewRequest),
-                ("New folder", Command::NewFolder),
-                ("Run collection", Command::Run),
-                ("Collection settings", Command::Settings),
-                ("Proxy and certificates…", Command::Network),
-                ("Generate docs…", Command::Docs),
-                ("Mock server…", Command::Mock),
-                ("Secret manager…", Command::Secrets),
-                ("New app", Command::NewApp),
-                ("Git…", Command::Git),
-                ("Close collection", Command::Close),
+                Some(("New request", Command::NewRequest)),
+                Some(("New folder", Command::NewFolder)),
+                Some(("New app", Command::NewApp)),
+                Some(("Run", Command::Run)),
+                Some(("Paste", Command::Paste)),
+                Some(("Generate docs…", Command::Docs)),
+                Some(("Collapse", Command::Collapse)),
+                Some(("Show in folder", Command::Reveal)),
+                Some(("Mock server…", Command::Mock)),
+                Some(("Share…", Command::Export)),
+                None,
+                Some(("Settings", Command::Settings)),
+                Some(("Git…", Command::Git)),
+                Some(("Remove", Command::Close)),
             ]
         } else if folder {
             &[
-                ("New request", Command::NewRequest),
-                ("New folder", Command::NewFolder),
-                ("Run folder", Command::Run),
-                ("New app", Command::NewApp),
-                ("Folder settings", Command::Settings),
-                ("Rename", Command::Rename),
-                ("Delete", Command::Delete),
+                Some(("New request", Command::NewRequest)),
+                Some(("New folder", Command::NewFolder)),
+                Some(("New app", Command::NewApp)),
+                Some(("Run", Command::Run)),
+                Some(("Clone", Command::Duplicate)),
+                Some(("Copy", Command::Copy)),
+                Some(("Paste", Command::Paste)),
+                Some(("Rename", Command::Rename)),
+                Some(("Show in folder", Command::Reveal)),
+                None,
+                Some(("Settings", Command::Settings)),
+                Some(("Delete", Command::Delete)),
             ]
         } else {
             &[
-                ("Send", Command::Run),
-                ("App…", Command::App),
-                ("Rename", Command::Rename),
-                ("Duplicate", Command::Duplicate),
-                ("Delete", Command::Delete),
+                Some(("Clone", Command::Duplicate)),
+                Some(("Copy", Command::Copy)),
+                Some(("Paste", Command::Paste)),
+                Some(("Rename", Command::Rename)),
+                Some(("Run", Command::Run)),
+                Some(("Generate code", Command::Code)),
+                Some(("Examples…", Command::Examples)),
+                Some(("App…", Command::App)),
+                Some(("Show in folder", Command::Reveal)),
+                None,
+                Some(("Delete", Command::Delete)),
             ]
         };
-        for &(label, command) in entries {
-            menu = menu.item(menu_item(&view, &path, label, command));
+        for entry in entries {
+            menu = match *entry {
+                Some((label, command)) => menu.item(menu_item(&view, &path, label, command)),
+                None => menu.separator(),
+            };
         }
         menu
     }
@@ -357,33 +379,21 @@ impl BrussoApp {
         let this = cx.entity();
         let muted = cx.theme().muted_foreground;
 
-        let add = {
+        let bring = {
             let this = this.clone();
-            let root = self.root();
-            Button::new("add")
-                .ghost()
-                .xsmall()
-                .icon(IconName::Plus)
-                .tooltip("New")
-                .dropdown_menu(move |mut menu, _, _| {
-                    if let Some(root) = &root {
-                        menu = menu
-                            .item(menu_item(&this, root, "New request", Command::NewRequest))
-                            .item(menu_item(&this, root, "New folder", Command::NewFolder))
-                            .separator();
-                    }
-                    let (new, open, bruno) = (this.clone(), this.clone(), this.clone());
-                    let cloned = this.clone();
+            bruno::action_small("open-or-import", "folder-open")
+                .tooltip("Open or import a collection")
+                .dropdown_menu(move |menu, _, _| {
+                    let (open, import) = (this.clone(), this.clone());
+                    let (cloned, bruno) = (this.clone(), this.clone());
                     menu.item(
-                        bruno::item("New collection…").on_click(move |_, window, cx| {
-                            new.update(cx, |this, cx| this.new_collection(window, cx))
-                        }),
-                    )
-                    .item(
                         bruno::item("Open collection…").on_click(move |_, window, cx| {
                             open.update(cx, |this, cx| this.pick_folder(window, cx))
                         }),
                     )
+                    .item(bruno::item("Import…").on_click(move |_, window, cx| {
+                        import.update(cx, |this, cx| this.import_file(window, cx))
+                    }))
                     .item(
                         bruno::item("Clone repository…").on_click(move |_, window, cx| {
                             cloned.update(cx, |this, cx| this.clone_repository(window, cx))
@@ -398,49 +408,24 @@ impl BrussoApp {
         };
         let more = {
             let this = this.clone();
-            let open_root = self.root().is_some();
-            Button::new("sidebar-more")
-                .ghost()
-                .xsmall()
-                .icon(IconName::EllipsisVertical)
-                .tooltip("More")
-                .dropdown_menu(move |mut menu, _, _| {
-                    let (collapse, expand) = (this.clone(), this.clone());
-                    let (import, export) = (this.clone(), this.clone());
-                    let (search, history, cookies) = (this.clone(), this.clone(), this.clone());
-                    menu = menu.item(bruno::item("Import…").on_click(move |_, window, cx| {
-                        import.update(cx, |this, cx| this.import_file(window, cx))
-                    }));
-                    if open_root {
-                        menu = menu.item(bruno::item("Export collection…").on_click(
-                            move |_, window, cx| {
-                                export.update(cx, |this, cx| this.export_collection(window, cx))
-                            },
-                        ));
-                    }
-                    if open_root {
-                        menu = menu.item(bruno::item("Search requests (Ctrl+K)").on_click(
-                            move |_, window, cx| {
-                                search.update(cx, |this, cx| this.open_search(window, cx))
-                            },
-                        ));
-                    }
-                    menu = menu
-                        .item(bruno::item("History…").on_click(move |_, window, cx| {
-                            history.update(cx, |this, cx| this.open_history(window, cx))
-                        }))
-                        .item(bruno::item("Cookies…").on_click(move |_, window, cx| {
-                            cookies.update(cx, |this, cx| this.open_cookies(window, cx))
-                        }));
-                    menu.separator()
-                        .item(
-                            bruno::item("Collapse all folders").on_click(move |_, _, cx| {
-                                collapse.update(cx, |this, cx| this.collapse_all(cx))
-                            }),
-                        )
-                        .item(bruno::item("Expand all folders").on_click(move |_, _, cx| {
-                            expand.update(cx, |this, cx| this.expand_all(cx))
-                        }))
+            bruno::action_small("sidebar-more", "dots-vertical")
+                .tooltip("More actions")
+                .dropdown_menu(move |menu, _, _| {
+                    let (close, save, history) = (this.clone(), this.clone(), this.clone());
+                    menu.item(bruno::item("Close all").on_click(move |_, _, cx| {
+                        close.update(cx, |this, cx| this.close_all_collections(cx))
+                    }))
+                    .item(bruno::item("Save all").on_click(move |_, _, cx| {
+                        save.update(cx, |this, cx| {
+                            if this.save_all(cx) {
+                                this.message = None;
+                                cx.notify();
+                            }
+                        })
+                    }))
+                    .item(bruno::item("History…").on_click(move |_, window, cx| {
+                        history.update(cx, |this, cx| this.open_history(window, cx))
+                    }))
                 })
         };
 
@@ -466,17 +451,19 @@ impl BrussoApp {
             )
             .when(!self.collections.is_empty(), |header| {
                 header.child(
-                    Button::new("search-toggle")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Search)
-                        .tooltip("Search (Ctrl+F)")
+                    bruno::action_small("search-toggle", "search")
+                        .tooltip("Search requests (Ctrl+F)")
                         .on_click(
                             cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
                         ),
                 )
             })
-            .child(add)
+            .child(
+                bruno::action_small("add", "plus")
+                    .tooltip("Create collection")
+                    .on_click(cx.listener(|this, _, window, cx| this.new_collection(window, cx))),
+            )
+            .child(bring)
             .child(more);
 
         let count = self.rows.len();

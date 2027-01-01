@@ -2,12 +2,11 @@
 
 use gpui::{div, Context, IntoElement, ParentElement as _, Render, Styled as _, Window};
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
-    h_flex, h_resizable,
-    menu::DropdownMenu as _,
-    resizable_panel, v_flex, ActiveTheme as _, Sizable as _, TitleBar,
+    button::ButtonVariants as _, h_flex, h_resizable, menu::DropdownMenu as _, resizable_panel,
+    v_flex, ActiveTheme as _, TitleBar,
 };
-use gpui_kit_assets::IconName;
+
+use brusso_run::config::ThemeChoice;
 
 use super::{request_close, BrussoApp};
 use crate::ui::{
@@ -68,10 +67,8 @@ impl BrussoApp {
                     )
                 })
         };
-        let home = Button::new("home")
-            .ghost()
-            .small()
-            .icon(IconName::House)
+        let colors = theme::colors(cx.theme().is_dark());
+        let home = bruno::action("home", "home-2")
             .tooltip("Home")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.active = None;
@@ -80,80 +77,121 @@ impl BrussoApp {
 
         let settings = &self.session.read(cx).settings;
         let (vertical, hidden) = (settings.vertical, settings.sidebar_hidden);
-        let dark = cx.theme().is_dark();
         let right = h_flex()
             .gap(r(2.))
-            .pr_1()
+            .pr(r(8.))
             .child(
-                Button::new("toggle-sidebar")
-                    .ghost()
-                    .small()
-                    .icon(if hidden {
-                        IconName::PanelLeftOpen
+                bruno::action(
+                    "toggle-sidebar",
+                    if hidden {
+                        "sidebar-closed"
                     } else {
-                        IconName::PanelLeftClose
-                    })
-                    .tooltip("Show or hide the sidebar (Ctrl+\\)")
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                        "sidebar-open"
+                    },
+                )
+                .tooltip("Show or hide the sidebar (Ctrl+\\)")
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
             )
             .child(
-                Button::new("toggle-orientation")
-                    .ghost()
-                    .small()
-                    .icon(if vertical {
-                        IconName::Columns2
+                bruno::action(
+                    "toggle-orientation",
+                    if vertical {
+                        "layout-columns"
                     } else {
-                        IconName::Rows2
-                    })
-                    .tooltip("Response beside or below (Ctrl+J)")
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_orientation(cx))),
-            )
-            .child(
-                Button::new("theme")
-                    .ghost()
-                    .small()
-                    .icon(if dark { IconName::Sun } else { IconName::Moon })
-                    .tooltip(if dark { "Light theme" } else { "Dark theme" })
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_dark(!dark, cx))),
-            )
-            .child(
-                Button::new("preferences")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Settings)
-                    .tooltip("Preferences (Ctrl+,)")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+                        "layout-rows"
+                    },
+                )
+                .tooltip("Response beside or below (Ctrl+J)")
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_orientation(cx))),
             );
 
         let close = view.clone();
-        TitleBar::new()
-            .h(r(36.))
-            .bg(cx.theme().sidebar)
-            .border_color(cx.theme().title_bar_border)
-            .on_close_window(move |_, window, cx| request_close(&close, window, cx))
-            .child(h_flex().gap_1().child(home).child(switcher))
+        // The name sits in the middle of the window, whatever is beside it.
+        let centre = h_flex()
+            .absolute()
+            .inset_0()
+            .justify_center()
+            .items_center()
+            .gap(r(8.))
+            .child(gpui::img("icons/logo.svg").size(r(18.)))
             .child(
                 div()
                     .text_size(r(theme::TEXT))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme::hex(colors.foreground))
                     .child("Brusso"),
-            )
+            );
+        TitleBar::new()
+            .h(r(36.))
+            .relative()
+            .bg(cx.theme().sidebar)
+            .border_color(cx.theme().title_bar_border)
+            .on_close_window(move |_, window, cx| request_close(&close, window, cx))
+            .child(centre)
+            .child(h_flex().gap(r(4.)).child(home).child(switcher))
             .child(right)
     }
 
     fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
         let colors = theme::colors(cx.theme().is_dark());
+        let muted = theme::hex(colors.status_text);
+        let chosen = self.session.read(cx).settings.theme;
+        let theme_menu = bruno::action("theme", "palette")
+            .tooltip("Theme")
+            .dropdown_menu(move |mut menu, _, _| {
+                for (label, wanted) in [
+                    ("Light", ThemeChoice::Light),
+                    ("Dark", ThemeChoice::Dark),
+                    ("System", ThemeChoice::System),
+                ] {
+                    let this = view.clone();
+                    menu = menu.item(bruno::choice(label, wanted == chosen).on_click(
+                        move |_, window, cx| {
+                            this.update(cx, |this, cx| this.set_theme(wanted, window, cx))
+                        },
+                    ));
+                }
+                menu
+            });
+        let left = h_flex()
+            .gap(r(2.))
+            .child(
+                bruno::action("preferences", "settings")
+                    .tooltip("Preferences (Ctrl+,)")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+            )
+            .child(theme_menu)
+            .child(
+                bruno::action("github", "github")
+                    .tooltip("Brusso on GitHub")
+                    .on_click(|_, _, cx| cx.open_url("https://github.com/AzizovM-doder/brusso")),
+            );
+        let right = h_flex()
+            .gap(r(12.))
+            .items_center()
+            .child(
+                bruno::status_button("status-search", "search", "Search")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx))),
+            )
+            .child(
+                bruno::status_button("status-cookies", "cookie", "Cookies")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_cookies(window, cx))),
+            )
+            .child(div().w(gpui::px(1.)).h(r(16.)).bg(muted).opacity(0.4))
+            .child(concat!("v", env!("CARGO_PKG_VERSION")));
         h_flex()
             .h(r(24.))
             .flex_shrink_0()
             .px(r(16.))
-            .gap(r(8.))
+            .gap(r(12.))
             .items_center()
             .bg(cx.theme().sidebar)
             .border_t_1()
             .border_color(theme::hex(colors.status_border))
             .text_size(r(theme::SMALL))
-            .text_color(theme::hex(colors.status_text))
+            .text_color(muted)
+            .child(left)
             .child(
                 div()
                     .flex_1()
@@ -161,7 +199,7 @@ impl BrussoApp {
                     .truncate()
                     .children(self.message.clone()),
             )
-            .child(concat!("v", env!("CARGO_PKG_VERSION")))
+            .child(right)
     }
 }
 

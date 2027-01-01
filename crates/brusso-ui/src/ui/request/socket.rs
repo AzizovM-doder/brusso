@@ -718,6 +718,7 @@ impl RequestPanel {
         &self,
         socket: &Socket,
         vertical: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let border = cx.theme().border;
@@ -738,7 +739,7 @@ impl RequestPanel {
                     .border_color(border)
                     .child(
                         split
-                            .child(resizable_panel().child(self.message_pane(socket, cx)))
+                            .child(resizable_panel().child(self.message_pane(socket, window, cx)))
                             .child(resizable_panel().child(self.log_pane(socket, cx))),
                     ),
             )
@@ -882,7 +883,12 @@ impl RequestPanel {
             .child(div().text_color(muted).child(SharedString::from(loaded)))
     }
 
-    fn message_pane(&self, socket: &Socket, cx: &mut Context<Self>) -> impl IntoElement {
+    fn message_pane(
+        &self,
+        socket: &Socket,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let tabs: &'static [(RequestTab, &str)] = if socket.grpc.is_some() {
             &GRPC_TABS
         } else {
@@ -911,7 +917,7 @@ impl RequestPanel {
                 .map(|&(_, label)| bruno::Tab::new(label))
                 .collect(),
             selected_tab,
-            false,
+            window,
             cx,
             move |index, _, cx| {
                 if let Some(&(tab, _)) = tabs.get(index) {

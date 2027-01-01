@@ -112,7 +112,7 @@ cargo build --release -p brusso-ui
 
 - `{{name}}` дар URL ва body ранг мегирад (сурх: қимат надорад). Дар body hover
   қиматро нишон медиҳад ва пас аз `{{` номҳо пешниҳод мешаванд.
-- Зери URL рӯйхати variable-ҳои request: клик кунед, то қиматро ба environment
+- Зери URL variable-ҳои бе қимат: клик кунед, то қиматро ба environment
   нависед. Матни интихобшудаи response-ро ҳам ба variable гирифтан мумкин
   (`⋯` → **Save selection as variable…**).
 - Global environment (барои ҳама collection-ҳо, дар папкаи танзимоти Brusso),
@@ -132,7 +132,10 @@ cargo build --release -p brusso-ui
 - **Response examples**: ҷавобро дар файли request нигоҳ медорад, мисли Bruno.
   `set-cookie` навишта намешавад; пеш аз commit худи body-ро санҷед.
 
-History, Cookies ва Ҷустуҷӯ дар менюи `⋮`-и sidebar ҳастанд.
+**Ҷойи тугмаҳо** (мисли Bruno): Preferences, Theme, GitHub, Search ва Cookies
+дар status bar-и поён; History, Close all ва Save all дар `⋮`-и sidebar;
+Runner, Mock server, Proxy, Secret manager ва environment дар сатри collection.
+Theme аз аввал **System** аст ва ҳамроҳи light/dark-и компютер зинда иваз мешавад.
 
 **Протоколҳо**
 

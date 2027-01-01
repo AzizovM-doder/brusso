@@ -4,8 +4,8 @@
 //! (`packages/bruno-app`, MIT License, Copyright (c) 2022 Anoop M D, Anusree P S
 //! and Contributors). See THIRD_PARTY_NOTICES.md.
 
-use brusso_run::config::ZOOM;
-use gpui::{rems, rgb, App, Hsla, Rems};
+use brusso_run::config::{ThemeChoice, ZOOM};
+use gpui::{rems, rgb, App, Hsla, Rems, Window, WindowAppearance};
 use gpui_component::{Theme, ThemeMode};
 
 /// Inter, Bruno's typeface, built into the program so that it does not depend
@@ -130,6 +130,16 @@ const DARK: Colors = Colors {
     status_text: 0xa9a9a9,
 };
 
+/// The color of `{{name}}`: Bruno's green when it has a value, red when not.
+pub fn variable_color(known: bool, dark: bool) -> Hsla {
+    match (known, dark) {
+        (true, false) => hex(0x2e8a54),
+        (true, true) => hex(0x0bd59e),
+        (false, false) => hex(0xce4f3b),
+        (false, true) => hex(0xda4e35),
+    }
+}
+
 pub fn colors(dark: bool) -> &'static Colors {
     if dark {
         &DARK
@@ -181,6 +191,18 @@ fn syntax(dark: bool) -> serde_json::Value {
 }
 
 /// Switches the mode and lays Bruno's colors over the component theme.
+/// Applies the chosen theme, asking the computer when it is "System". GPUI reads
+/// that from the desktop portal on Linux, and from the system on macOS and
+/// Windows.
+pub fn follow(choice: ThemeChoice, zoom: u32, window: &mut Window, cx: &mut App) {
+    let system_dark = matches!(
+        window.appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    );
+    apply(choice.is_dark(system_dark), zoom, cx);
+    window.refresh();
+}
+
 pub fn apply(dark: bool, zoom: u32, cx: &mut App) {
     let mode = if dark {
         ThemeMode::Dark
@@ -265,6 +287,8 @@ pub fn method_color(method: &str, dark: bool) -> Hsla {
         ("OPTIONS", false) => 0x2e8a87,
         ("OPTIONS" | "gRPC", true) => 0x52e0c9,
         ("gRPC", false) => 0x3f48a6,
+        ("GQL", false) => 0xb83d7e,
+        ("GQL", true) => 0xe496dd,
         ("HEAD", false) => 0x3089a6,
         ("HEAD", true) => 0x7ddff2,
         (_, false) => 0x346ab2,

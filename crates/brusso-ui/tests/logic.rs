@@ -161,9 +161,11 @@ fn custom_methods_use_the_http_block() {
 
 #[test]
 fn sizes_are_readable() {
-    assert_eq!(response::format_size(512), "512 B");
-    assert_eq!(response::format_size(1280), "1.25 KB");
-    assert_eq!(response::format_size(3 * 1024 * 1024), "3.00 MB");
+    assert_eq!(response::format_size(512), "512B");
+    assert_eq!(response::format_size(1280), "1.25KB");
+    assert_eq!(response::format_size(3 * 1024 * 1024), "3.00MB");
+    assert_eq!(response::format_duration(15), "15ms");
+    assert_eq!(response::format_duration(1234), "1.23s");
 }
 
 #[test]

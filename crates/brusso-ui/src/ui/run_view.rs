@@ -25,7 +25,7 @@ use gpui_component::{
 };
 
 use super::{session::Session, theme};
-use crate::runner;
+use crate::{response, runner};
 
 /// The user wants to see a request.
 pub struct Open(pub PathBuf);
@@ -346,7 +346,11 @@ impl Render for RunView {
                 .map(|s| s.method.clone())
                 .unwrap_or_default();
             let summary = match &outcome.response {
-                Some(r) => format!("{} · {} ms", r.status, r.elapsed_ms()),
+                Some(r) => format!(
+                    "{} · {}",
+                    r.status,
+                    response::format_duration(r.elapsed_ms())
+                ),
                 None if outcome.skipped => "skipped".to_string(),
                 None => "not sent".to_string(),
             };

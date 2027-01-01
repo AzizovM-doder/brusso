@@ -274,7 +274,10 @@ fn push_rows(items: &[Item], depth: usize, collapsed: &HashSet<PathBuf>, rows: &
                 name: request.name.clone(),
                 path: request.path.clone(),
                 kind: RowKind::Request {
-                    method: request.method.clone().or_else(|| request.protocol.clone()),
+                    method: match &request.protocol {
+                        Some(protocol) if protocol == "GQL" => Some(protocol.clone()),
+                        protocol => request.method.clone().or_else(|| protocol.clone()),
+                    },
                     broken: request.error.is_some(),
                 },
             }),
@@ -411,6 +414,8 @@ fn read_request(path: PathBuf) -> RequestEntry {
             method: doc.method(),
             protocol: if doc.get("meta", "type") == Some("app") {
                 Some("APP".to_string())
+            } else if doc.get("meta", "type") == Some("graphql") {
+                Some("GQL".to_string())
             } else {
                 crate::protocols::block(&doc)
                     .map(|block| if block == "ws" { "WS" } else { "gRPC" }.to_string())

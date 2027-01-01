@@ -8,138 +8,119 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::DropdownMenu as _,
-    v_flex, ActiveTheme as _, Icon, Sizable as _,
+    v_flex, ActiveTheme as _, Sizable as _,
 };
 use gpui_kit_assets::IconName;
 
 use super::{sidebar::badge, BrussoApp, Command, TabKey};
 use crate::ui::{
     bruno,
+    icons::icon,
     request::FileKind,
     theme::{self, r},
 };
 
-/// What the keys do, shown while nothing is open.
-const SHORTCUTS: [(&str, &str); 8] = [
-    ("New request", "Ctrl+N"),
-    ("Send request", "Ctrl+Enter"),
-    ("Save", "Ctrl+S"),
-    ("Edit environments", "Ctrl+E"),
-    ("Search collections", "Ctrl+F"),
-    ("Search requests", "Ctrl+K"),
-    ("Close tab", "Ctrl+W"),
-    ("Response beside or below", "Ctrl+J"),
-];
-
 impl BrussoApp {
-    fn environment_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.entity();
-        let selected = self.session.read(cx).env_name.clone();
-        let environments: Vec<String> = self
-            .collection
-            .iter()
-            .flat_map(|c| c.environments.iter().map(|e| e.name.clone()))
-            .collect();
-        let mut label = selected
-            .clone()
-            .unwrap_or_else(|| "No Environment".to_string());
-        let session = self.session.read(cx);
-        let globals: Vec<String> = session.globals.iter().map(|g| g.name.clone()).collect();
-        let global = session.global().map(|g| g.name.clone());
-        if let Some(global) = &global {
-            label = format!("{label} · {global}");
-        }
-        bruno::button("environment")
-            .outline()
-            .dropdown_caret(true)
-            .label(label)
-            .dropdown_menu(move |mut menu, _, _| {
-                let choices = std::iter::once((None, None)).chain(
-                    environments
-                        .iter()
-                        .enumerate()
-                        .map(|(i, name)| (Some(i), Some(name.clone()))),
-                );
-                for (index, name) in choices {
-                    let this = view.clone();
-                    let checked = selected == name;
-                    menu = menu.item(
-                        bruno::choice(name.unwrap_or_else(|| "No Environment".into()), checked)
-                            .on_click(move |_, _, cx| {
-                                this.update(cx, |this, cx| this.select_environment(index, cx))
-                            }),
-                    );
-                }
-                if !globals.is_empty() {
-                    menu = menu.separator().label("Global environment");
-                    for name in std::iter::once(None).chain(globals.iter().cloned().map(Some)) {
-                        let this = view.clone();
-                        let checked = global == name;
-                        menu = menu.item(
-                            bruno::choice(name.clone().unwrap_or_else(|| "None".into()), checked)
-                                .on_click(move |_, _, cx| {
-                                    let name = name.clone();
-                                    this.update(cx, |this, cx| this.select_global(name, cx))
-                                }),
-                        );
-                    }
-                }
-                let this = view.clone();
-                menu.separator()
-                    .item(bruno::item("Configure…").on_click(move |_, window, cx| {
-                        this.update(cx, |this, cx| this.open_environments(window, cx))
-                    }))
-            })
-    }
-
     /// The collection's name with what can be done with it.
     fn collection_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let colors = theme::colors(cx.theme().is_dark());
+        let view = cx.entity();
         let name = self
             .collection
             .as_ref()
             .map(|c| c.name.clone())
             .unwrap_or_default();
+        let open: Vec<_> = self
+            .collections
+            .iter()
+            .map(|c| (c.name.clone(), c.root.clone()))
+            .collect();
+        let current = self.root();
+        let switcher = {
+            let view = view.clone();
+            Button::new("collection-switcher")
+                .ghost()
+                .xsmall()
+                .h(r(24.))
+                .px(r(4.))
+                .child(
+                    h_flex()
+                        .gap(r(4.))
+                        .items_center()
+                        .child(
+                            div()
+                                .max_w(r(160.))
+                                .truncate()
+                                .text_size(r(theme::TEXT))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(name),
+                        )
+                        .child(icon("chevron-down").size(r(14.)).text_color(muted)),
+                )
+                .dropdown_menu(move |mut menu, _, _| {
+                    menu = menu.label("Collections");
+                    for (name, path) in &open {
+                        let this = view.clone();
+                        let folder = path.clone();
+                        menu = menu.item(
+                            bruno::choice(name.clone(), current.as_ref() == Some(path)).on_click(
+                                move |_, _, cx| {
+                                    this.update(cx, |this, cx| {
+                                        this.open_collection(folder.clone(), cx)
+                                    })
+                                },
+                            ),
+                        );
+                    }
+                    menu
+                })
+        };
+        let overflow = {
+            let view = view.clone();
+            bruno::action("collection-more", "dots")
+                .border_1()
+                .border_color(theme::hex(colors.border))
+                .rounded(gpui::px(6.))
+                .dropdown_menu(move |menu, _, _| {
+                    let entry = |label: &str, command: Command| {
+                        let this = view.clone();
+                        bruno::item(label.to_string()).on_click(move |_, window, cx| {
+                            this.update(cx, |this, cx| {
+                                if let Some(root) = this.root() {
+                                    this.command(command, root, window, cx);
+                                }
+                            })
+                        })
+                    };
+                    menu.item(entry("Mock server…", Command::Mock))
+                        .item(entry("Proxy and certificates…", Command::Network))
+                        .item(entry("Secret manager…", Command::Secrets))
+                        .separator()
+                        .item(entry("Collection settings", Command::Settings))
+                })
+        };
         h_flex()
-            .h(r(44.))
+            .h(r(40.))
             .flex_shrink_0()
             .px(r(16.))
             .gap(r(6.))
             .items_center()
-            .child(Icon::new(IconName::Box).size_4().text_color(muted))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .pl(r(4.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(name),
+                    .p(r(4.))
+                    .child(icon("box").size(r(18.)).text_color(muted)),
             )
+            .child(div().flex_1().min_w_0().flex().child(switcher))
             .child(
-                bruno::icon_button("runner", IconName::Play)
+                bruno::action("runner", "run")
                     .tooltip("Run the collection")
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open_runner(None, window, cx)),
                     ),
             )
-            .child(
-                bruno::icon_button("environments", IconName::Eye)
-                    .tooltip("Environments (Ctrl+E)")
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.open_environments(window, cx)),
-                    ),
-            )
-            .child(
-                bruno::icon_button("collection-settings", IconName::Settings2)
-                    .tooltip("Collection settings")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(root) = this.root() {
-                            this.command(Command::Settings, root, window, cx);
-                        }
-                    })),
-            )
-            .child(self.environment_menu(cx))
+            .child(overflow)
+            .child(self.environment_selector(cx))
     }
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -157,7 +138,7 @@ impl BrussoApp {
                     Some(panel) => {
                         let panel = panel.read(cx);
                         let method = (panel.kind() == FileKind::Request)
-                            .then(|| panel.method())
+                            .then(|| panel.tab_method())
                             .flatten();
                         (method, panel.name(), panel.is_edited())
                     }
@@ -293,106 +274,10 @@ impl BrussoApp {
             )
     }
 
-    /// No collection yet: the ways to get one.
-    fn welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let recent = self.session.read(cx).settings.recent.clone();
-        let view = cx.entity();
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .child(
-                div()
-                    .text_size(r(22.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Brusso"),
-            )
-            .child(
-                div()
-                    .text_color(muted)
-                    .child("Open a Bruno collection folder to begin."),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("open")
-                            .primary()
-                            .label("Open collection…")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.pick_folder(window, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("new-collection")
-                            .outline()
-                            .label("New collection…")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.new_collection(window, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("import").outline().label("Import…").on_click(
-                            cx.listener(|this, _, window, cx| this.import_file(window, cx)),
-                        ),
-                    ),
-            )
-            .children(recent.into_iter().enumerate().map(|(i, folder)| {
-                let view = view.clone();
-                Button::new(("recent", i))
-                    .ghost()
-                    .small()
-                    .label(folder.display().to_string())
-                    .on_click(move |_, _, cx| {
-                        view.update(cx, |this, cx| this.open_collection(folder.clone(), cx))
-                    })
-            }))
-    }
-
-    /// A collection with nothing open.
-    fn idle(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .children(SHORTCUTS.map(|(what, keys)| {
-                h_flex()
-                    .w(r(320.))
-                    .justify_between()
-                    .child(div().text_color(muted).child(what))
-                    .child(
-                        div()
-                            .px_1p5()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(border)
-                            .text_size(r(theme::TINY))
-                            .child(keys),
-                    )
-            }))
-            .child(
-                div().pt_3().child(
-                    Button::new("first-request")
-                        .primary()
-                        .small()
-                        .label("New request")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(root) = this.root() {
-                                this.new_request(root, window, cx);
-                            }
-                        })),
-                ),
-            )
-    }
-
     pub(super) fn main_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.collection.is_none() {
-            return v_flex().size_full().child(self.welcome(cx));
+        // With no tab at all Bruno shows only its start page.
+        if self.collection.is_none() || self.tabs.is_empty() {
+            return v_flex().size_full().child(self.start_page(cx));
         }
         let content = match &self.active {
             Some(TabKey::File(path)) => self.panels.get(path).map(|p| p.clone().into_any_element()),
@@ -410,7 +295,7 @@ impl BrussoApp {
             .child(self.tab_bar(cx))
             .child(match content {
                 Some(content) => div().flex_1().min_h_0().child(content),
-                None => div().flex_1().min_h_0().child(self.idle(cx)),
+                None => div().flex_1().min_h_0().child(self.start_page(cx)),
             })
     }
 }
