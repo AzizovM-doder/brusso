@@ -33,7 +33,8 @@ use std::path::PathBuf;
 
 use gpui::Styled as _;
 use gpui::{
-    px, size, AppContext as _, Bounds, KeyBinding, WindowBounds, WindowDecorations, WindowOptions,
+    px, size, AppContext as _, Bounds, KeyBinding, NoAction, OperatingSystem, WindowBounds,
+    WindowDecorations, WindowOptions,
 };
 use gpui_component::{Root, TitleBar};
 
@@ -76,8 +77,8 @@ fn key_bindings() -> Vec<KeyBinding> {
     };
     // Bound once for the life of the program.
     let key = |keys: &str| -> &'static str { keys.replace("mod-", primary).leak() };
-    // In the terminal these keys belong to the shell.
-    const APP: Option<&str> = Some("!Terminal");
+    // No context: a shortcut must work when nothing has the focus, too.
+    const APP: Option<&str> = None;
     let mut bindings = vec![
         KeyBinding::new(key("mod-enter"), SendRequest, APP),
         KeyBinding::new(key("mod-s"), SaveRequest, APP),
@@ -107,6 +108,26 @@ fn key_bindings() -> Vec<KeyBinding> {
     bindings
 }
 
+/// In the terminal the app's keys belong to the shell. Bound after them.
+fn shell_keys(app: &[KeyBinding]) -> Vec<KeyBinding> {
+    let os = if cfg!(target_os = "macos") {
+        OperatingSystem::Mac
+    } else {
+        OperatingSystem::Linux
+    };
+    app.iter()
+        .map(|binding| {
+            let keys: Vec<String> = binding
+                .keystrokes()
+                .iter()
+                .map(|key| key.inner().unparse(os))
+                .collect();
+            // Bound once for the life of the program.
+            KeyBinding::new(keys.join(" ").leak(), NoAction {}, Some("Terminal"))
+        })
+        .collect()
+}
+
 /// Opens the main window and runs until it is closed.
 pub fn run(collection: Option<PathBuf>) {
     gpui_platform::application()
@@ -115,7 +136,10 @@ pub fn run(collection: Option<PathBuf>) {
             gpui_component::init(cx);
             theme::load_fonts(cx);
             theme::apply(false, 100, cx);
-            cx.bind_keys(key_bindings());
+            let app_keys = key_bindings();
+            let shell = shell_keys(&app_keys);
+            cx.bind_keys(app_keys);
+            cx.bind_keys(shell);
             cx.bind_keys(terminal::key_bindings());
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
@@ -153,4 +177,36 @@ pub fn run(collection: Option<PathBuf>) {
             .detach();
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{KeyContext, Keymap, Keystroke};
+
+    use super::{key_bindings, shell_keys};
+
+    #[test]
+    fn shortcuts_work_without_focus_and_stay_out_of_the_terminal() {
+        let app = key_bindings();
+        let shell = shell_keys(&app);
+        let mut keymap = Keymap::default();
+        keymap.add_bindings(app);
+        keymap.add_bindings(shell);
+        let primary = if cfg!(target_os = "macos") {
+            "cmd-e"
+        } else {
+            "ctrl-e"
+        };
+        let keys = [Keystroke::parse(primary).unwrap()];
+        let count = |stack: &[&str]| {
+            let stack: Vec<KeyContext> = stack
+                .iter()
+                .map(|name| KeyContext::parse(name).unwrap())
+                .collect();
+            keymap.bindings_for_input(&keys, &stack).0.len()
+        };
+        assert_eq!(count(&[]), 1);
+        assert_eq!(count(&["Input"]), 1);
+        assert_eq!(count(&["Terminal"]), 0);
+    }
 }
