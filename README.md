@@ -1,19 +1,92 @@
+<div align="center">
+
+<img src="website/public/logo.svg" width="96" height="96" alt="Brusso">
+
 # Brusso
 
+**Клиенти API барои desktop, ки бо Rust сохта шудааст**
+
+[**Боргирӣ**](#боргирӣ)  ·  [Имкониятҳо](#имкониятҳо)  ·  [Муқоиса бо Bruno](#муқоиса-бо-bruno)  ·  [Сохтан аз code](#сохтан-аз-code)  ·  [Ҳуҷҷат](#ҳуҷҷати-муфассал)
+
+<a href="website/public/screens/request-light.png">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="website/public/screens/request-dark.png">
+<img src="website/public/screens/request-light.png" alt="Brusso: request-и GET ва ҷавоби JSON" width="900">
+</picture>
+</a>
+
+</div>
+
 Клиенти desktop барои API бо Rust, мувофиқ бо файлҳои `.bru` ва YAML
-(OpenCollection)-и Bruno.
+(OpenCollection)-и Bruno. Electron ва Node.js лозим нест: тиреза бо GPUI кашида мешавад, файлҳои шумо ҳамон `.bru` ва YAML мемонанд.
 
-## Crate-ҳо
+Brusso лоиҳаи мустақил аст ва ба лоиҳаи Bruno вобаста нест.
 
-| Crate | Чӣ мекунад |
+## Боргирӣ
+
+Пакетҳои Linux (танҳо x86_64: Fedora, Debian 12+, Ubuntu 24.04+) аз репои имзошудаи худи мо меоянд.
+
+**Fedora**
+
+```bash
+sudo curl -fsSLo /etc/yum.repos.d/brusso.repo https://azizovm-doder.github.io/brusso/rpm/brusso.repo
+sudo dnf install brusso
+```
+
+**Debian / Ubuntu**
+
+```bash
+sudo curl -fsSLo /etc/apt/sources.list.d/brusso.sources https://azizovm-doder.github.io/brusso/deb/brusso.sources
+sudo apt update && sudo apt install brusso
+```
+
+Тафсилот: [packaging/linux/README.md](packaging/linux/README.md).
+
+**macOS ва Windows:** CI онҳоро месозад ва месанҷад, вале боргирии нашршуда ҳанӯз нест.
+
+## Имкониятҳо
+
+| | |
 |---|---|
-| `crates/brusso-bru` | Parser ва serializer-и `.bru`, навсозии файл бе талаф |
-| `crates/brusso-http` | `{{var}}`, body, auth, redirect, cookie, фиристодан (`reqwest`/`tokio`) |
-| `crates/brusso-script` | Script, test, assert ва vars дар QuickJS (`rquickjs`) |
-| `crates/brusso-run` | Collection, мерос аз collection/folder, иҷрои request, Runner, танзимот |
-| `crates/brusso-ui` | Барномаи desktop бо `gpui =0.3.0` ва `gpui-component =1.2.0` |
+| **Request** | HTTP, GraphQL, WebSocket, gRPC, SSE; ҳамаи намудҳои body |
+| **Auth** | Basic, Bearer, API key, Digest, NTLM, AWS v4, OAuth 1 ва 2, WSSE, EdgeGrid |
+| **Файлҳо** | `.bru` ва OpenCollection YAML, бе import |
+| **Тест** | Script, assert, Runner, `brusso run` барои CI |
+| **Git** | diff, commit, pull, push, branch ва merge аз дохили барнома |
+| **Import / Export** | Postman, OpenAPI, Swagger, Insomnia, WSDL → Postman, OpenAPI |
+| **Иловагӣ** | Mock server, ҳуҷҷати HTML, App-ҳо, secret manager, AI assistant |
 
-## Насб ва оғоз (Linux)
+Secret manager ва AI assistant бо account-ҳои ҳақиқӣ санҷида нашудаанд.
+
+## Муқоиса бо Bruno
+
+Аз 43 қисми рӯйхат **0 қисм 1:1 тасдиқ шудааст**: муқоисаи пиксел бо Bruno-и ҳақиқӣ ҳанӯз оғоз нашудааст. **Код** маънои «аз рӯи коди Bruno сохта шуд»-ро дорад. Фоиз ҳиссаи қисмҳоест, ки ҳастанд (Код + Қисман).
+
+| Соҳа | Код | Қисман | Нест | Ҳаст |
+|---|--:|--:|--:|---|
+| Чаҳорчӯба (shell) | 6 | 0 | 3 | `█████████████░░░░░░░` 67% |
+| Tab-ҳо ва request | 3 | 8 | 0 | `████████████████████` 100% |
+| Response | 3 | 5 | 0 | `████████████████████` 100% |
+| Экранҳо ва dialog-ҳо | 2 | 11 | 2 | `█████████████████░░░` 87% |
+| **Ҳамагӣ** | **14** | **24** | **5** | `██████████████████░░` 88% |
+
+Рӯйхати пурра: [docs/PARITY.md](docs/PARITY.md). Фарқҳои рафтор дар [ҳуҷҷати муфассал](#ҳуҷҷати-муфассал) ҳастанд.
+
+## Суръат ва RAM
+
+RAM ва ҳаҷм баъди ҳамаи қисмҳо (бо Phase 7) чен шуданд; суръати оғоз пеш аз онҳо ва аз нав
+чен нашудааст. Release build, Ubuntu 24.04, 4 vCPU, X11-и виртуалӣ (Xvfb),
+бе GPU, demo collection.
+
+| Чӣ | Натиҷа |
+|---|---|
+| Оғоз (аз `exec` то пайдо шудани дарахт), 5 маротиба | 267–296 ms |
+| RAM (PSS) баъд аз 30 сония бекорӣ | 150 MB |
+| Ҳаҷми binary | 60 MB |
+
+Дар Wayland ва GPU-и ҳақиқӣ чен карда нашудааст.
+
+## Сохтан аз code
 
 Rust 1.94.1 ё навтар лозим аст (SDK-и Anthropic онро талаб мекунад). Ман танҳо бо Rust 1.100 дар Ubuntu 24.04 санҷидам.
 
@@ -53,7 +126,27 @@ cargo build --release -p brusso-ui
 Барои санҷиш environment-и `demo`-ро интихоб кунед (боло, тарафи рост). Он ба
 `jsonplaceholder.typicode.com` мефиристад, ки server-и санҷишии оммавӣ аст.
 
-## Чӣ кор мекунад
+### Санҷиш
+
+UI дар X11 (Xvfb) ва Wayland (weston дар дохили он) санҷида шуд, на дар
+GNOME-и ҳақиқӣ ё Fedora. Равзанаҳои интихоби файли система (**Browse…**,
+**Save response to file…**, **Save report**) санҷида нашудаанд. Import/export
+бо converter-ҳои худи Bruno (`@usebruno/converters` 0.26.0) муқоиса шуд, на бо
+Postman. Протоколҳо, proxy, certificate ва Git танҳо бо server ва remote-и
+маҳаллӣ санҷида шуданд.
+
+```bash
+cargo test --workspace
+```
+
+Тестҳо ба интернет намебароянд: server-и санҷишӣ дар `127.0.0.1` кор мекунад.
+(Бори аввал cargo crate-ҳоро аз crates.io мегирад.) Digest, NTLM, AWS v4 ва
+OAuth 1 бо мисолҳои расмии стандарт санҷида шудаанд, на бо server-и ҳақиқӣ.
+
+## Ҳуҷҷати муфассал
+
+<details>
+<summary><b>Чӣ кор мекунад</b></summary>
 
 **Request**
 
@@ -185,7 +278,7 @@ Theme аз аввал **System** аст ва ҳамроҳи light/dark-и ком
 | `Ctrl+N` | request-и нав |
 | `Ctrl+W`, `Ctrl+Shift+W` | бастани tab, ҳамаро |
 | `Ctrl+Shift+T` | кушодани tab-и басташуда |
-| `Ctrl+1`…`Ctrl+9`, `Ctrl+PageUp/Down` | гузаштан байни tab-ҳо |
+| `Ctrl+1`…`Ctrl+9`, `Ctrl+Shift+[` / `]` | гузаштан байни tab-ҳо |
 | `Ctrl+F` | ҷустуҷӯ дар collection |
 | `Ctrl+E` | environment-ҳо |
 | `Ctrl+J` | response дар паҳлӯ ё поён |
@@ -195,9 +288,12 @@ Theme аз аввал **System** аст ва ҳамроҳи light/dark-и ком
 | `Ctrl+K` | ҷустуҷӯи request дар ҳамаи collection-ҳои кушода |
 | `Ctrl +`, `Ctrl -`, `Ctrl 0` | калон, хурд, ҳаҷми оддӣ (80–160%) |
 
-## Proxy ва client certificate-и collection
+</details>
 
-Клики рост дар номи collection → **Proxy and certificates…**. Дар
+<details>
+<summary><b>Proxy ва client certificate</b></summary>
+
+Менюи сатри collection → **Proxy and certificates…**. Дар
 `bruno.json` ё `opencollection.yml` бо ҳамон шакли Bruno нигоҳ дошта мешавад.
 
 - Proxy: танзимоти Brusso, proxy-и худӣ (HTTP, HTTPS ё SOCKS, бо login) ё бе
@@ -209,11 +305,13 @@ Theme аз аввал **System** аст ва ҳамроҳи light/dark-и ком
   дар файл кушода меистанд: `{{variable}}` истифода баред.
 - Бо server-ҳои маҳаллӣ санҷида шуд, на бо proxy-и ҳақиқии ширкат.
 
-## Git
+</details>
+
+<details>
+<summary><b>Git</b></summary>
 
 Клики рост дар номи collection → **Git…**: файлҳои тағйирёфта ва diff, commit-и
-файлҳои интихобшуда, бекор кардани тағйироти файл, **Pull** (танҳо
-fast-forward), **Push**, branch, **Merge** (ҳангоми conflict барои ҳар файл
+файлҳои интихобшуда, бекор кардани тағйироти файл, **Pull** (бо merge), **Push**, branch, **Merge** (ҳангоми conflict барои ҳар файл
 **Mine** ё **Theirs**, ё **Abort merge**). Clone: тугмаи `+` → **Clone
 repository…**.
 
@@ -225,7 +323,10 @@ repository…**.
   мекунанд (мисли `git` дар terminal).
 - Бо remote-и маҳаллӣ санҷида шуд, на бо GitHub.
 
-## Ҳуҷҷати HTML
+</details>
+
+<details>
+<summary><b>Ҳуҷҷати HTML</b></summary>
 
 Клики рост дар номи collection → **Generate docs…**, ё дар terminal:
 
@@ -240,7 +341,10 @@ brusso docs generate -o api.html --envs local
   Body ва examples ҳамон тавре ки ҳастанд мераванд: пеш аз паҳн кардан хонед.
 - Намуди саҳифа аз Bruno фарқ дорад; дар browser санҷида нашудааст.
 
-## Mock server
+</details>
+
+<details>
+<summary><b>Mock server</b></summary>
 
 Клики рост дар номи collection → **Mock server…**, ё дар terminal:
 
@@ -259,7 +363,10 @@ brusso mock . --port 4000 --delay 200
 - Log-и 500 request-и охирин; `404` рӯйхати route-ҳоро нишон медиҳад.
 - Ҳанӯз нест: rule-ҳо аз рӯи body/header, mock-и дастӣ (бе example).
 
-## App-ҳо
+</details>
+
+<details>
+<summary><b>App-ҳо</b></summary>
 
 Саҳифаи HTML-и худатон болои як request ё болои тамоми collection, бо
 `window.bru.ctx`-и Bruno (`submitRequest`, `runRequest`, `listRequests`,
@@ -275,11 +382,14 @@ variables, tests).
   фиристад ва ҷавобро ба берун барад.** Танҳо коди боэътимодро кушоед.
 - Бо DOM-и санҷишӣ (`jsdom`) санҷида шуд, дар browser-и ҳақиқӣ ва бо React не.
 
-## Secret manager
+</details>
+
+<details>
+<summary><b>Secret manager</b></summary>
 
 HashiCorp Vault, AWS Secrets Manager, Azure Key Vault, Google Cloud Secret
 Manager, 1Password. Environment-ро интихоб
-кунед → клики рост дар номи collection → **Secret manager…**.
+кунед → менюи сатри collection → **Secret manager…**.
 
 - Дар environment танҳо номҳо навишта мешаванд (`externalSecrets`-и Bruno).
   Қиматҳо танҳо дар хотира мемонанд: `{{ном.калид}}`.
@@ -307,7 +417,10 @@ Manager, 1Password. Environment-ро интихоб
 - Vault Cloud (HCP Vault Secrets) нест: HashiCorp худи ин хизматро бастааст
   (1 июли 2026). HCP Vault Dedicated ҳамчун Vault-и муқаррарӣ кор мекунад.
 
-## AI assistant
+</details>
+
+<details>
+<summary><b>AI assistant</b></summary>
 
 Дар tab-ҳои **Script**, **Tests** ё **Docs** → **Write with AI…**. Натиҷаро
 аввал мебинед, баъд **Replace** ё **Add below**; файл танҳо бо `Ctrl+S`
@@ -331,7 +444,10 @@ Manager, 1Password. Environment-ро интихоб
   ҳисоби калиди шумост. Хатоҳо намоиш дода намешаванд: калидро бо
   **Generate** санҷед.
 
-## `brusso run` (terminal ва CI)
+</details>
+
+<details>
+<summary><b><code>brusso run</code> (terminal ва CI)</b></summary>
 
 ```bash
 cd my-collection
@@ -358,7 +474,10 @@ brusso run users -r --bail --reporter-html report.html
   (`target/release/brusso-cli run …`).
 - Формати ҳисоботҳо ба Bruno наздик аст, вале айнан як нест.
 
-## Script, Assert, Tests
+</details>
+
+<details>
+<summary><b>Script, Assert, Tests</b></summary>
 
 - Объектҳо: `bru`, `req`, `res`, `test`, `expect`, `assert` (chai), `console`.
 - `bru.sendRequest`, `bru.runRequest`, `bru.sleep`, `bru.setVar/setEnvVar/…`.
@@ -372,7 +491,10 @@ brusso run users -r --bail --reporter-html report.html
 - Нест: package-ҳои дигари npm, `jsonSchema`, `bru.visualize`, `res.jq`,
   `bru.cookies.jar()`, `req.onFail`.
 
-## Form-data (`multipartForm`)
+</details>
+
+<details>
+<summary><b>Form-data (<code>multipartForm</code>)</b></summary>
 
 Дар **Body** → **multipartForm**: майдонҳои **Text** ва **File**, checkbox барои
 фаъол/ғайрифаъол, Content-Type (холӣ бошад, барои файл аз рӯи васеъшавӣ муайян
@@ -388,7 +510,10 @@ brusso run users -r --bail --reporter-html report.html
 - `.bru`-и collection-и бегона метавонад файли берун аз папкаро нишон диҳад.
   Пеш аз **Send** роҳи файлҳоро бинед.
 
-## Формати YAML (OpenCollection)
+</details>
+
+<details>
+<summary><b>Формати YAML (OpenCollection)</b></summary>
 
 - Бо файлҳое санҷида шудааст, ки китобхонаи худи Bruno
   (`@usebruno/filestore` 0.15.0) навиштааст, ва файлҳои Brusso бо ҳамон
@@ -398,7 +523,10 @@ brusso run users -r --bail --reporter-html report.html
 - **Comment-ҳои `#` дар файли тағйирёфта гум мешаванд.**
 - Табдил додани collection-и `.bru` ба YAML дар Brusso ҳанӯз нест.
 
-## Нигоҳ доштан чӣ гуна кор мекунад
+</details>
+
+<details>
+<summary><b>Нигоҳ доштан чӣ гуна кор мекунад</b></summary>
 
 - Дар `.bru` блокҳое, ки тағйир надодаед (аз ҷумла номаълумҳо), байт ба байт
   мемонанд.
@@ -413,7 +541,10 @@ brusso run users -r --bail --reporter-html report.html
   интихоб кунед.
 - Файли read-only навишта намешавад.
 
-## Фарқ аз Bruno
+</details>
+
+<details>
+<summary><b>Фарқ аз Bruno</b></summary>
 
 - Redirect ба host-и дигар header-и `Authorization`-ро намебарад, агар
   `forwardAuthorizationHeader: true` набошад (Bruno онро пешфарз мебарад).
@@ -430,50 +561,39 @@ brusso run users -r --bail --reporter-html report.html
   нашудааст, аз ин рӯ фарқҳои хурд мумкинанд.
 - Ҳарфи Bruno (Inter) дар дохили барнома аст, насб кардани он лозим нест.
 
-## Ҳанӯз нест
+</details>
+
+<details>
+<summary><b>Ҳанӯз нест</b></summary>
 
 - Rule-ҳои mock; App дар дохили барнома.
 - Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
   намебарояд.
 
-## Суръат ва RAM
+</details>
 
-RAM ва ҳаҷм баъди ҳамаи қисмҳо (бо Phase 7) чен шуданд; суръати оғоз пеш аз онҳо ва аз нав
-чен нашудааст. Release build, Ubuntu 24.04, 4 vCPU, X11-и виртуалӣ (Xvfb),
-бе GPU, demo collection.
-
-| Чӣ | Натиҷа |
-|---|---|
-| Оғоз (аз `exec` то пайдо шудани дарахт), 5 маротиба | 267–296 ms |
-| RAM (PSS) баъд аз 30 сония бекорӣ | 150 MB |
-| Ҳаҷми binary | 60 MB |
-
-Дар Wayland ва GPU-и ҳақиқӣ чен карда нашудааст.
-
-## Санҷиш
-
-UI дар X11 (Xvfb) ва Wayland (weston дар дохили он) санҷида шуд, на дар
-GNOME-и ҳақиқӣ ё Fedora. Равзанаҳои интихоби файли система (**Browse…**,
-**Save response to file…**, **Save report**) санҷида нашудаанд. Import/export
-бо converter-ҳои худи Bruno (`@usebruno/converters` 0.26.0) муқоиса шуд, на бо
-Postman. Протоколҳо, proxy, certificate ва Git танҳо бо server ва remote-и
-маҳаллӣ санҷида шуданд.
-
-```bash
-cargo test --workspace
-```
-
-Тестҳо ба интернет намебароянд: server-и санҷишӣ дар `127.0.0.1` кор мекунад.
-(Бори аввал cargo crate-ҳоро аз crates.io мегирад.) Digest, NTLM, AWS v4 ва
-OAuth 1 бо мисолҳои расмии стандарт санҷида шудаанд, на бо server-и ҳақиқӣ.
-
-## Китобхонаҳои JavaScript
-
-`crates/brusso-script/vendor/` нусхаи chai 4.5.0, lodash 4.17.21, crypto-js
-4.2.0 ва moment 2.30.1-ро дорад (ҳама MIT, матни license дар ҳамон папка).
-
-## Дар бораи формати `.bru`
+<details>
+<summary><b>Дар бораи формати <code>.bru</code></b></summary>
 
 Ҳуҷҷати расмии Bruno мегӯяд, ки `.bru` кӯҳна (deprecated) шудааст, дастгирӣ дар
 январи 2028 тамом мешавад ва collection-ҳои нав бо YAML (OpenCollection) сохта
 мешаванд. Brusso ҳардуро мехонад ва менависад.
+
+</details>
+
+## Crate-ҳо
+
+| Crate | Чӣ мекунад |
+|---|---|
+| `crates/brusso-bru` | Parser ва serializer-и `.bru`, навсозии файл бе талаф |
+| `crates/brusso-http` | `{{var}}`, body, auth, redirect, cookie, фиристодан (`reqwest`/`tokio`) |
+| `crates/brusso-script` | Script, test, assert ва vars дар QuickJS (`rquickjs`) |
+| `crates/brusso-run` | Collection, мерос аз collection/folder, иҷрои request, Runner, танзимот |
+| `crates/brusso-ui` | Барномаи desktop бо `gpui =0.3.0` ва `gpui-component =1.2.0` |
+
+## Китобхонаҳои сеюм
+
+`crates/brusso-script/vendor/` нусхаи chai 4.5.0, lodash 4.17.21, crypto-js
+4.2.0 ва moment 2.30.1-ро дорад (ҳама MIT, матни license дар ҳамон папка).
+
+Дигар қисмҳои бегона (Bruno, Inter, Tabler Icons): [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
