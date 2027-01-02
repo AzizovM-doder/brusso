@@ -1,9 +1,12 @@
 //! Bruno's Dev Tools, under the window: the console and the requests that
 //! went out.
 
+use std::path::PathBuf;
+
 use gpui::{
-    div, prelude::FluentBuilder as _, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    div, prelude::FluentBuilder as _, Context, Entity, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
@@ -18,6 +21,7 @@ use crate::{
     ui::{
         bruno,
         icons::icon,
+        terminal::{Exited, TerminalView},
         theme::{self, r},
         trace::{clock, Exchange},
     },
@@ -26,10 +30,21 @@ use crate::{
 /// The console's kinds of line, in the order of its filter.
 pub(super) const LEVELS: [&str; 5] = ["info", "warn", "error", "debug", "log"];
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DevTab {
+    #[default]
+    Console,
+    Network,
+    Terminal,
+}
+
 #[derive(Default)]
 pub(super) struct DevTools {
     pub open: bool,
-    network: bool,
+    tab: DevTab,
+    /// One shell each, and the one shown.
+    terminals: Vec<Entity<TerminalView>>,
+    terminal: usize,
     /// Levels the console leaves out.
     hidden: [bool; LEVELS.len()],
     /// The request whose details are shown.
@@ -42,14 +57,205 @@ impl BrussoApp {
         cx.notify();
     }
 
+    /// Opens Dev Tools at a shell in `cwd`: the one already there, or a new one.
+    pub(super) fn open_terminal_at(
+        &mut self,
+        cwd: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.devtools.open = true;
+        self.devtools.tab = DevTab::Terminal;
+        match self
+            .devtools
+            .terminals
+            .iter()
+            .position(|t| t.read(cx).cwd == cwd)
+        {
+            Some(at) => self.show_terminal(at, window, cx),
+            None => self.new_terminal(cwd, window, cx),
+        }
+    }
+
+    fn new_terminal(&mut self, cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        match TerminalView::open(cwd, cx) {
+            Ok(terminal) => {
+                cx.subscribe_in(&terminal, window, |this, ended, _: &Exited, window, cx| {
+                    this.end_terminal(ended, window, cx)
+                })
+                .detach();
+                self.devtools.terminals.push(terminal);
+                self.show_terminal(self.devtools.terminals.len() - 1, window, cx);
+            }
+            Err(error) => {
+                self.message = Some(format!("Cannot start a shell: {error}"));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Takes a session off the list. Dropping its view ends its shell.
+    fn end_terminal(
+        &mut self,
+        ended: &Entity<TerminalView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.devtools.terminals.retain(|t| t != ended);
+        let last = self.devtools.terminals.len().saturating_sub(1);
+        self.show_terminal(self.devtools.terminal.min(last), window, cx);
+    }
+
+    fn show_terminal(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.devtools.terminal = at;
+        if let Some(terminal) = self.devtools.terminals.get(at) {
+            let focus = terminal.focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Bruno's Terminal tab: the sessions at the left, the shell beside them.
+    fn terminal_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx.theme().is_dark());
+        let line = theme::hex(colors.border);
+        let muted = theme::hex(colors.muted);
+        let hover = theme::hex(colors.row_hover);
+        let chosen = theme::hex(colors.row_selected);
+        let accent = theme::hex(colors.accent);
+
+        let sessions =
+            self.devtools
+                .terminals
+                .iter()
+                .enumerate()
+                .map(|(index, terminal)| {
+                    let cwd = terminal.read(cx).cwd.clone();
+                    let name = cwd
+                        .file_name()
+                        .map_or_else(|| "Root".to_string(), |n| n.to_string_lossy().into_owned());
+                    let shut = terminal.clone();
+                    h_flex()
+                        .id(("terminal-session", index))
+                        .group("terminal-session")
+                        .h(r(24.))
+                        .flex_shrink_0()
+                        .px(r(6.))
+                        .gap(r(6.))
+                        .items_center()
+                        .cursor_pointer()
+                        .border_l_2()
+                        .border_color(gpui::transparent_black())
+                        .hover(move |s| s.bg(hover))
+                        .when(index == self.devtools.terminal, |s| {
+                            s.bg(chosen).border_color(accent)
+                        })
+                        .child(icon("terminal").size(r(14.)).text_color(muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(r(theme::TEXT))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .invisible()
+                                .group_hover("terminal-session", |s| s.visible())
+                                .child(
+                                    bruno::action_small(("terminal-close", index), "x").on_click(
+                                        cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.end_terminal(&shut, window, cx);
+                                        }),
+                                    ),
+                                ),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.show_terminal(index, window, cx)
+                        }))
+                })
+                .collect::<Vec<_>>();
+
+        let side = v_flex()
+            .w(r(200.))
+            .h_full()
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(line)
+            .child(
+                h_flex()
+                    .h(r(30.))
+                    .flex_shrink_0()
+                    .px(r(8.))
+                    .justify_between()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(line)
+                    .text_size(r(theme::TEXT))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Sessions")
+                    .child(
+                        bruno::action_small("terminal-new", "plus")
+                            .tooltip("New Terminal Session")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let home = std::env::var_os("HOME")
+                                    .map_or_else(|| PathBuf::from("/"), PathBuf::from);
+                                this.new_terminal(home, window, cx)
+                            })),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .id("terminal-sessions")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .when(sessions.is_empty(), |list| {
+                        list.child(
+                            div()
+                                .p(r(12.))
+                                .text_size(r(theme::TEXT))
+                                .text_color(muted)
+                                .child("No active sessions"),
+                        )
+                    })
+                    .children(sessions),
+            );
+
+        h_flex().flex_1().min_h_0().items_start().child(side).child(
+            match self.devtools.terminals.get(self.devtools.terminal) {
+                Some(terminal) => div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(terminal.clone())
+                    .into_any_element(),
+                None => v_flex()
+                    .flex_1()
+                    .h_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(r(12.))
+                    .text_size(r(14.))
+                    .text_color(muted)
+                    .child(icon("terminal-2").size(r(24.)))
+                    .child("No terminal session selected")
+                    .into_any_element(),
+            },
+        )
+    }
+
     pub(super) fn devtools_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx.theme().is_dark());
         let border = theme::hex(colors.border);
         let muted = theme::hex(colors.muted);
         let accent = theme::hex(colors.accent);
 
-        let tab = |id: &'static str, name: &'static str, label: &'static str, network: bool| {
-            let active = self.devtools.network == network;
+        let tab = |id: &'static str, name: &'static str, label: &'static str, which: DevTab| {
+            let active = self.devtools.tab == which;
             h_flex()
                 .id(id)
                 .h_full()
@@ -64,17 +270,24 @@ impl BrussoApp {
                 .child(icon(name).size(r(14.)))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.devtools.network = network;
+                    this.devtools.tab = which;
                     cx.notify();
                 }))
         };
         let tabs = h_flex()
             .h_full()
             .gap(r(2.))
-            .child(tab("dev-console", "terminal-2", "Console", false))
-            .child(tab("dev-network", "network", "Network", true));
+            .child(tab("dev-console", "terminal-2", "Console", DevTab::Console))
+            .child(tab("dev-network", "network", "Network", DevTab::Network))
+            .child(tab(
+                "dev-terminal",
+                "terminal-2",
+                "Terminal",
+                DevTab::Terminal,
+            ));
 
-        let filter = (!self.devtools.network).then(|| {
+        let console = self.devtools.tab == DevTab::Console;
+        let filter = console.then(|| {
             let view = cx.entity();
             let hidden = self.devtools.hidden;
             bruno::action_small("dev-filter", "filter")
@@ -98,11 +311,11 @@ impl BrussoApp {
             .gap(r(4.))
             .items_center()
             .children(filter)
-            .child(
+            .children((self.devtools.tab != DevTab::Terminal).then(|| {
                 bruno::action_small("dev-clear", "trash")
                     .tooltip("Clear")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        let network = this.devtools.network;
+                        let network = this.devtools.tab == DevTab::Network;
                         this.devtools.selected = None;
                         this.session.update(cx, |session, _| {
                             if network {
@@ -112,8 +325,8 @@ impl BrussoApp {
                             }
                         });
                         cx.notify();
-                    })),
-            )
+                    }))
+            }))
             .child(
                 bruno::action_small("dev-close", "x")
                     .tooltip("Close Dev Tools")
@@ -139,10 +352,10 @@ impl BrussoApp {
                     .child(tabs)
                     .child(controls),
             )
-            .child(if self.devtools.network {
-                self.network_log(cx).into_any_element()
-            } else {
-                self.console_log(cx).into_any_element()
+            .child(match self.devtools.tab {
+                DevTab::Console => self.console_log(cx).into_any_element(),
+                DevTab::Network => self.network_log(cx).into_any_element(),
+                DevTab::Terminal => self.terminal_tab(cx).into_any_element(),
             })
     }
 

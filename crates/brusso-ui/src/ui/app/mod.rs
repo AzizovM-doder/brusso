@@ -77,6 +77,7 @@ enum Command {
     Code,
     Examples,
     Reveal,
+    Terminal,
     Collapse,
     Export,
 }
@@ -1066,38 +1067,6 @@ impl BrussoApp {
         cx.notify();
     }
 
-    /// The system's terminal, in the folder of the open collection.
-    fn open_terminal(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.root() else {
-            return;
-        };
-        let started = [
-            "xdg-terminal-exec",
-            "ptyxis",
-            "kgx",
-            "gnome-terminal",
-            "konsole",
-            "xfce4-terminal",
-            "x-terminal-emulator",
-            "xterm",
-        ]
-        .iter()
-        .any(|name| {
-            let mut command = std::process::Command::new(name);
-            command.current_dir(&root);
-            // These two start a new window only when told to.
-            if *name == "ptyxis" {
-                command.arg("--new-window");
-            }
-            command.spawn().is_ok_and(|mut child| {
-                std::thread::spawn(move || child.wait());
-                true
-            })
-        });
-        self.message = (!started).then(|| "No terminal program was found".to_string());
-        cx.notify();
-    }
-
     fn refresh_rows(&mut self, cx: &App) {
         let query = self.search.read(cx).value().trim().to_lowercase();
         self.rows.clear();
@@ -1624,6 +1593,7 @@ impl BrussoApp {
             }
             Command::Close => {}
             Command::Reveal => cx.reveal_path(&path),
+            Command::Terminal => self.open_terminal_at(path, window, cx),
             Command::Copy => self.copied = Some(path),
             Command::Paste => {
                 let folder = if path.is_dir() {

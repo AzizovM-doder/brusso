@@ -23,6 +23,7 @@ mod schema;
 mod secret_manager;
 mod session;
 mod settings;
+mod terminal;
 mod theme;
 mod tools;
 mod trace;
@@ -75,35 +76,33 @@ fn key_bindings() -> Vec<KeyBinding> {
     };
     // Bound once for the life of the program.
     let key = |keys: &str| -> &'static str { keys.replace("mod-", primary).leak() };
+    // In the terminal these keys belong to the shell.
+    const APP: Option<&str> = Some("!Terminal");
     let mut bindings = vec![
-        KeyBinding::new(key("mod-enter"), SendRequest, None),
-        KeyBinding::new(key("mod-s"), SaveRequest, None),
-        KeyBinding::new(key("mod-shift-s"), SaveAll, None),
-        KeyBinding::new(key("mod-w"), CloseTab, None),
-        KeyBinding::new(key("mod-shift-w"), CloseAllTabs, None),
-        KeyBinding::new(key("mod-shift-t"), ReopenTab, None),
-        KeyBinding::new("ctrl-pagedown", NextTab, None),
-        KeyBinding::new("ctrl-pageup", PreviousTab, None),
-        KeyBinding::new(key("mod-n"), NewRequest, None),
-        KeyBinding::new(key("mod-\\"), ToggleSidebar, None),
-        KeyBinding::new(key("mod-j"), ToggleOrientation, None),
-        KeyBinding::new("alt-shift-f", Prettify, None),
-        KeyBinding::new(key("mod-shift-f"), SearchSidebar, None),
-        KeyBinding::new(key("mod-f"), SearchSidebar, None),
-        KeyBinding::new(key("mod-e"), EditEnvironments, None),
-        KeyBinding::new(key("mod-,"), Preferences, None),
-        KeyBinding::new(key("mod-k"), GlobalSearch, None),
-        KeyBinding::new(key("mod-="), ZoomIn, None),
-        KeyBinding::new(key("mod-+"), ZoomIn, None),
-        KeyBinding::new(key("mod--"), ZoomOut, None),
-        KeyBinding::new(key("mod-0"), ZoomReset, None),
+        KeyBinding::new(key("mod-enter"), SendRequest, APP),
+        KeyBinding::new(key("mod-s"), SaveRequest, APP),
+        KeyBinding::new(key("mod-shift-s"), SaveAll, APP),
+        KeyBinding::new(key("mod-w"), CloseTab, APP),
+        KeyBinding::new(key("mod-shift-w"), CloseAllTabs, APP),
+        KeyBinding::new(key("mod-shift-t"), ReopenTab, APP),
+        KeyBinding::new("ctrl-pagedown", NextTab, APP),
+        KeyBinding::new("ctrl-pageup", PreviousTab, APP),
+        KeyBinding::new(key("mod-n"), NewRequest, APP),
+        KeyBinding::new(key("mod-\\"), ToggleSidebar, APP),
+        KeyBinding::new(key("mod-j"), ToggleOrientation, APP),
+        KeyBinding::new("alt-shift-f", Prettify, APP),
+        KeyBinding::new(key("mod-shift-f"), SearchSidebar, APP),
+        KeyBinding::new(key("mod-f"), SearchSidebar, APP),
+        KeyBinding::new(key("mod-e"), EditEnvironments, APP),
+        KeyBinding::new(key("mod-,"), Preferences, APP),
+        KeyBinding::new(key("mod-k"), GlobalSearch, APP),
+        KeyBinding::new(key("mod-="), ZoomIn, APP),
+        KeyBinding::new(key("mod-+"), ZoomIn, APP),
+        KeyBinding::new(key("mod--"), ZoomOut, APP),
+        KeyBinding::new(key("mod-0"), ZoomReset, APP),
     ];
     for n in 1..=9 {
-        bindings.push(KeyBinding::new(
-            key(&format!("mod-{n}")),
-            SelectTab(n),
-            None,
-        ));
+        bindings.push(KeyBinding::new(key(&format!("mod-{n}")), SelectTab(n), APP));
     }
     bindings
 }
@@ -117,6 +116,7 @@ pub fn run(collection: Option<PathBuf>) {
             theme::load_fonts(cx);
             theme::apply(false, 100, cx);
             cx.bind_keys(key_bindings());
+            cx.bind_keys(terminal::key_bindings());
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

@@ -140,6 +140,7 @@ impl BrussoApp {
                 Some(("Generate docs…", Command::Docs)),
                 Some(("Collapse", Command::Collapse)),
                 Some(("Show in folder", Command::Reveal)),
+                Some(("Open in Terminal", Command::Terminal)),
                 Some(("Mock server…", Command::Mock)),
                 Some(("Share…", Command::Export)),
                 None,
@@ -158,6 +159,7 @@ impl BrussoApp {
                 Some(("Paste", Command::Paste)),
                 Some(("Rename", Command::Rename)),
                 Some(("Show in folder", Command::Reveal)),
+                Some(("Open in Terminal", Command::Terminal)),
                 None,
                 Some(("Settings", Command::Settings)),
                 Some(("Delete", Command::Delete)),
@@ -438,9 +440,15 @@ impl BrussoApp {
                     .item(bruno::item("Close all").on_click(move |_, _, cx| {
                         close.update(cx, |this, cx| this.close_all_collections(cx))
                     }))
-                    .item(bruno::item("Open in Terminal").on_click(move |_, _, cx| {
-                        terminal.update(cx, |this, cx| this.open_terminal(cx))
-                    }))
+                    .item(
+                        bruno::item("Open in Terminal").on_click(move |_, window, cx| {
+                            terminal.update(cx, |this, cx| {
+                                if let Some(root) = this.root() {
+                                    this.open_terminal_at(root, window, cx)
+                                }
+                            })
+                        }),
+                    )
                 })
         };
 
