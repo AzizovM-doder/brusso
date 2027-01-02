@@ -246,11 +246,13 @@ docs: hello
             name: "a".into(),
             value: "changed".into(),
             enabled: false,
+            description: String::new(),
         },
         KeyValue {
             name: "b".into(),
             value: "true".into(),
             enabled: true,
+            description: String::new(),
         },
     ];
     draft::set_rows(&mut doc, "headers", &headers);

@@ -58,7 +58,7 @@ pub fn status_button(id: &'static str, name: &'static str, label: &'static str) 
         h_flex()
             .gap(r(4.))
             .text_size(r(theme::SMALL))
-            .child(icon(name).size(r(14.)))
+            .child(icon(name).size(r(16.)))
             .child(label),
     )
 }
@@ -88,7 +88,7 @@ type Select = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// The space between two tabs, and what the "more" button takes.
 const TAB_GAP: f32 = 19.2;
-const TAB_MORE: f32 = 24.;
+const TAB_MORE: f32 = 48.;
 
 /// Which tabs fit in `room` pixels. The open one is always kept.
 fn fitting(widths: &[f32], selected: usize, room: f32, gap: f32, more: f32) -> Vec<usize> {
@@ -185,9 +185,9 @@ pub fn tabs(
         .filter(|(index, _)| !shown.contains(index))
         .collect();
 
+    // The button for the hidden tabs follows the last one, as Bruno's does.
     let row = h_flex()
         .id(id)
-        .flex_1()
         .min_w_0()
         .overflow_hidden()
         .gap(r(TAB_GAP))
@@ -203,7 +203,7 @@ pub fn tabs(
                         .id((id, index))
                         .flex_shrink_0()
                         .gap(r(4.))
-                        .h(r(30.))
+                        .h(r(32.))
                         .items_center()
                         .cursor_pointer()
                         .border_b_2()
@@ -299,6 +299,8 @@ fn menu_icon(label: &str) -> Option<&'static str> {
         "Remove" => "close",
         "Share" => "share",
         "Close all" => "square-x",
+        "Sort A-Z" => "sort-a-z",
+        "Open in Terminal" => "terminal-2",
         "Save all" => "checks",
         "Light" => "sun",
         "Dark" => "moon",
@@ -363,6 +365,21 @@ fn menu_line(label: SharedString, selected: bool) -> PopupMenuItem {
 /// A line of a menu as Bruno draws it: small text, with its icon.
 pub fn item(label: impl Into<SharedString>) -> PopupMenuItem {
     menu_line(label.into(), false)
+}
+
+/// A line with no icon and its shortcut at the end, as in the app menu.
+pub fn plain_item(label: &'static str, shortcut: &'static str) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, cx| {
+        let colors = theme::colors(cx.theme().is_dark());
+        h_flex()
+            .w_full()
+            .min_w(r(150.))
+            .gap(r(24.))
+            .justify_between()
+            .text_size(r(theme::SMALL))
+            .child(label)
+            .child(div().text_color(theme::hex(colors.faint)).child(shortcut))
+    })
 }
 
 /// One of several values; the chosen one takes the accent color.

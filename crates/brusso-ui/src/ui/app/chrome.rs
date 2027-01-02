@@ -1,12 +1,15 @@
 //! The window itself: title bar, the split with the sidebar, status bar.
 
 use gpui::{
-    div, prelude::FluentBuilder as _, Context, IntoElement, ParentElement as _, Render,
-    Styled as _, Window,
+    div, prelude::FluentBuilder as _, Context, Decorations, IntoElement, ParentElement as _,
+    Render, Styled as _, Window,
 };
 use gpui_component::{
-    button::ButtonVariants as _, h_flex, h_resizable, menu::DropdownMenu as _, resizable_panel,
-    v_flex, v_resizable, ActiveTheme as _, TitleBar,
+    button::ButtonVariants as _,
+    h_flex, h_resizable,
+    input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
+    menu::DropdownMenu as _,
+    resizable_panel, v_flex, v_resizable, ActiveTheme as _, TitleBar,
 };
 
 use brusso_run::config::ThemeChoice;
@@ -14,60 +17,138 @@ use brusso_run::config::ThemeChoice;
 use super::{request_close, BrussoApp};
 use crate::ui::{
     bruno,
+    icons::icon,
     theme::{self, r},
 };
 
 impl BrussoApp {
-    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Bruno's menu button at the left of the title bar.
+    fn app_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
-        let name = self
-            .collection
-            .as_ref()
-            .map_or("No collection".to_string(), |c| c.name.clone());
-        let open: Vec<_> = self
-            .collections
-            .iter()
-            .map(|c| (c.name.clone(), c.root.clone()))
-            .collect();
-        let current = self.root();
+        bruno::action("app-menu", "menu-2")
+            .tooltip("Menu")
+            .dropdown_menu(move |menu, window, cx| {
+                // The edit actions belong to what was in use before the menu.
+                let before = window.focused(cx);
+                let file = view.clone();
+                let seen = view.clone();
+                let help = view.clone();
+                menu.submenu("File", window, cx, move |menu, _, _| {
+                    let (open, settings, quit) = (file.clone(), file.clone(), file.clone());
+                    menu.item(bruno::plain_item("Open Collection", "").on_click(
+                        move |_, window, cx| {
+                            open.update(cx, |this, cx| this.pick_folder(window, cx))
+                        },
+                    ))
+                    .separator()
+                    .item(bruno::plain_item("Preferences", "Ctrl+,").on_click(
+                        move |_, window, cx| {
+                            settings.update(cx, |this, cx| this.open_settings(window, cx))
+                        },
+                    ))
+                    .separator()
+                    .item(
+                        bruno::plain_item("Quit", "Alt+F4")
+                            .on_click(move |_, window, cx| request_close(&quit, window, cx)),
+                    )
+                })
+                .submenu("Edit", window, cx, move |mut menu, _, _| {
+                    if let Some(before) = before.clone() {
+                        menu = menu.action_context(before);
+                    }
+                    menu.item(bruno::plain_item("Undo", "Ctrl+Z").action(Box::new(Undo)))
+                        .item(bruno::plain_item("Redo", "Ctrl+Y").action(Box::new(Redo)))
+                        .separator()
+                        .item(bruno::plain_item("Cut", "Ctrl+X").action(Box::new(Cut)))
+                        .item(bruno::plain_item("Copy", "Ctrl+C").action(Box::new(Copy)))
+                        .item(bruno::plain_item("Paste", "Ctrl+V").action(Box::new(Paste)))
+                        .separator()
+                        .item(bruno::plain_item("Select All", "Ctrl+A").action(Box::new(SelectAll)))
+                })
+                .submenu("View", window, cx, move |menu, _, _| {
+                    let tools = seen.clone();
+                    let (reset, bigger, smaller) = (seen.clone(), seen.clone(), seen.clone());
+                    menu.item(
+                        bruno::plain_item("Developer Tools", "").on_click(move |_, _, cx| {
+                            tools.update(cx, |this, cx| this.toggle_devtools(cx))
+                        }),
+                    )
+                    .separator()
+                    .item(bruno::plain_item("Reset Zoom", "Ctrl+0").on_click(
+                        move |_, window, cx| reset.update(cx, |this, cx| this.zoom(0, window, cx)),
+                    ))
+                    .item(
+                        bruno::plain_item("Zoom In", "Ctrl++").on_click(move |_, window, cx| {
+                            bigger.update(cx, |this, cx| this.zoom(1, window, cx))
+                        }),
+                    )
+                    .item(
+                        bruno::plain_item("Zoom Out", "Ctrl+-").on_click(move |_, window, cx| {
+                            smaller.update(cx, |this, cx| this.zoom(-1, window, cx))
+                        }),
+                    )
+                    .separator()
+                    .item(
+                        bruno::plain_item("Full Screen", "F11")
+                            .on_click(|_, window, _| window.toggle_fullscreen()),
+                    )
+                })
+                .submenu("Help", window, cx, move |menu, _, _| {
+                    let about = help.clone();
+                    menu.item(bruno::plain_item("About Brusso", "").on_click(
+                        move |_, window, cx| {
+                            about.update(cx, |this, cx| {
+                                this.message =
+                                    Some(concat!("Brusso ", env!("CARGO_PKG_VERSION")).into());
+                                let _ = window;
+                                cx.notify();
+                            })
+                        },
+                    ))
+                    .item(bruno::plain_item("Documentation", "").on_click(|_, _, cx| {
+                        cx.open_url("https://github.com/AzizovM-doder/brusso#readme")
+                    }))
+                })
+            })
+    }
+
+    fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        // Brusso has one workspace: this is where collections are opened.
         let switcher = {
             let view = view.clone();
             bruno::button("switcher")
                 .ghost()
-                .dropdown_caret(true)
+                .px(r(8.))
                 .child(
-                    div()
-                        .max_w(r(180.))
-                        .truncate()
-                        .text_size(r(theme::TEXT))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(name),
+                    h_flex()
+                        .gap(r(6.))
+                        .items_center()
+                        .child(
+                            div()
+                                .text_size(r(theme::TEXT))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child("My Workspace"),
+                        )
+                        .child(icon("chevron-down").size(r(14.))),
                 )
-                .dropdown_menu(move |mut menu, _, _| {
-                    for (name, path) in &open {
-                        let this = view.clone();
-                        let folder = path.clone();
-                        menu = menu.item(
-                            bruno::choice(
-                                format!("{name}  —  {}", path.display()),
-                                current.as_ref() == Some(path),
-                            )
-                            .on_click(move |_, _, cx| {
-                                this.update(cx, |this, cx| this.open_collection(folder.clone(), cx))
+                .dropdown_menu(move |menu, _, _| {
+                    let (open, new, import) = (view.clone(), view.clone(), view.clone());
+                    menu.item(bruno::choice("My Workspace", true))
+                        .separator()
+                        .item(
+                            bruno::item("New collection…").on_click(move |_, window, cx| {
+                                new.update(cx, |this, cx| this.new_collection(window, cx))
                             }),
-                        );
-                    }
-                    let (open, new) = (view.clone(), view.clone());
-                    menu.item(
-                        bruno::item("Open collection…").on_click(move |_, window, cx| {
-                            open.update(cx, |this, cx| this.pick_folder(window, cx))
-                        }),
-                    )
-                    .item(
-                        bruno::item("New collection…").on_click(move |_, window, cx| {
-                            new.update(cx, |this, cx| this.new_collection(window, cx))
-                        }),
-                    )
+                        )
+                        .item(
+                            bruno::item("Open collection…").on_click(move |_, window, cx| {
+                                open.update(cx, |this, cx| this.pick_folder(window, cx))
+                            }),
+                        )
+                        .item(bruno::item("Import…").on_click(move |_, window, cx| {
+                            import.update(cx, |this, cx| this.import_file(window, cx))
+                        }))
                 })
         };
         let colors = theme::colors(cx.theme().is_dark());
@@ -80,9 +161,18 @@ impl BrussoApp {
 
         let settings = &self.session.read(cx).settings;
         let (vertical, hidden) = (settings.vertical, settings.sidebar_hidden);
+        // GNOME on Wayland draws no frame: Brusso draws Bruno's three buttons.
+        let frameless = matches!(window.window_decorations(), Decorations::Client { .. });
+        let close = view.clone();
+        let control = |id: &'static str, name: &'static str| {
+            bruno::action(id, name)
+                .w(r(46.))
+                .h(r(36.))
+                .rounded(gpui::px(0.))
+        };
         let right = h_flex()
-            .gap(r(2.))
-            .pr(r(8.))
+            .gap(r(4.))
+            .items_center()
             .child(
                 bruno::action(
                     "toggle-sidebar",
@@ -118,16 +208,36 @@ impl BrussoApp {
                 )
                 .tooltip("Response beside or below (Ctrl+J)")
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_orientation(cx))),
-            );
+            )
+            .map(|row| {
+                if !frameless {
+                    return row.pr(r(8.));
+                }
+                row.child(
+                    h_flex()
+                        .ml(r(6.))
+                        .child(
+                            control("window-min", "minus")
+                                .on_click(|_, window, _| window.minimize_window()),
+                        )
+                        .child(
+                            control("window-max", "square")
+                                .on_click(|_, window, _| window.zoom_window()),
+                        )
+                        .child(
+                            control("window-shut", "x")
+                                .on_click(move |_, window, cx| request_close(&close, window, cx)),
+                        ),
+                )
+            });
 
-        let close = view.clone();
         // The name sits in the middle of the window, whatever is beside it.
         let centre = h_flex()
             .absolute()
             .inset_0()
             .justify_center()
             .items_center()
-            .gap(r(8.))
+            .gap(r(6.))
             .child(gpui::img("icons/logo.svg").size(r(18.)))
             .child(
                 div()
@@ -137,13 +247,21 @@ impl BrussoApp {
                     .child("Brusso"),
             );
         TitleBar::new()
-            .h(r(36.))
+            .h(r(37.))
+            .pl(r(8.))
+            .window_controls(false)
             .relative()
             .bg(cx.theme().sidebar)
-            .border_color(cx.theme().title_bar_border)
-            .on_close_window(move |_, window, cx| request_close(&close, window, cx))
+            .border_color(theme::hex(colors.sidebar_line))
             .child(centre)
-            .child(h_flex().gap(r(4.)).child(home).child(switcher))
+            .child(
+                h_flex()
+                    .gap(r(4.))
+                    .items_center()
+                    .child(self.app_menu(cx))
+                    .child(home)
+                    .child(switcher),
+            )
             .child(right)
     }
 
@@ -209,12 +327,17 @@ impl BrussoApp {
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_devtools(cx))),
             )
-            .child(div().w(gpui::px(1.)).h(r(16.)).bg(muted).opacity(0.4))
-            .child(concat!("v", env!("CARGO_PKG_VERSION")));
+            .child(
+                div()
+                    .ml(r(19.))
+                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+            );
         h_flex()
             .h(r(24.))
             .flex_shrink_0()
-            .px(r(16.))
+            .pl(r(16.))
+            .pr(r(34.))
+            .pt(gpui::px(1.))
             .gap(r(12.))
             .items_center()
             .bg(cx.theme().sidebar)
@@ -259,7 +382,7 @@ impl Render for BrussoApp {
             .text_color(cx.theme().foreground)
             .font_family(cx.theme().font_family.clone())
             .text_size(r(theme::TEXT))
-            .child(self.title_bar(cx))
+            .child(self.title_bar(window, cx))
             .child(div().flex_1().min_h_0().child(if self.devtools.open {
                 v_resizable("devtools-split")
                     .child(resizable_panel().child(body))

@@ -14,12 +14,12 @@ use gpui_component::{
     h_flex,
     input::Input,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
-    v_flex, ActiveTheme as _, Icon, Sizable as _,
+    v_flex, ActiveTheme as _, Sizable as _,
 };
-use gpui_kit_assets::IconName;
 
 use super::{BrussoApp, Command, TabKey};
 use crate::collection::{Row, RowKind};
+use crate::ui::icons::icon;
 use crate::ui::theme::{self, r};
 
 /// A line of Bruno's tree is 1.6 rem high.
@@ -203,27 +203,36 @@ impl BrussoApp {
     ) -> gpui::Stateful<gpui::Div> {
         let colors = theme::colors(cx.theme().is_dark());
         let hover = cx.theme().list_hover;
-        let selected = cx.theme().list_active;
-        let selected_hover = theme::hex(colors.accent_text).opacity(0.16);
-        let bar = theme::hex(colors.accent);
+        let selected = theme::hex(colors.row_selected);
+        let edge = theme::hex(colors.row_selected_line);
         let guide = theme::hex(colors.indent);
         let muted = cx.theme().muted_foreground;
+        let dots = theme::hex(colors.icon);
         let view = cx.entity();
+        // Bruno's places: the chevron at 8 px for a collection and 27 for a
+        // folder, a method 12 px after its guides.
+        let lead_at = if folder {
+            if depth == 0 {
+                5.
+            } else {
+                8.
+            }
+        } else {
+            12.
+        };
         h_flex()
             .id(("tree-line", id))
             .group("tree-line")
             .w_full()
             .h(r(ROW))
-            .pr(r(8.))
+            .pl(r(3.))
+            .pr(r(9.))
             .items_center()
             .cursor_pointer()
-            .border_l(gpui::px(3.))
+            .border_t_1()
+            .border_b_1()
             .border_color(gpui::transparent_black())
-            .when(active, |this| {
-                this.bg(selected)
-                    .border_color(bar)
-                    .hover(move |s| s.bg(selected_hover))
-            })
+            .when(active, |this| this.bg(selected).border_color(edge))
             .when(!active, |this| this.hover(move |s| s.bg(hover)))
             .children((0..depth.min(12)).map(|_| {
                 div()
@@ -233,15 +242,23 @@ impl BrussoApp {
                     .border_r_1()
                     .border_color(guide)
             }))
-            .child(div().pl(r(if depth == 0 { 4. } else { 8. })).child(lead))
-            .child(div().flex_1().min_w_0().truncate().pl(r(4.)).child(name))
+            .child(div().pl(r(lead_at)).child(lead))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(folder, |name| name.pl(r(4.)))
+                    .child(name),
+            )
             .when(edited, |this| {
                 this.child(div().text_color(muted).child("•"))
             })
             .child(
                 div()
-                    .invisible()
-                    .group_hover("tree-line", |s| s.visible())
+                    .when(!active, |this| {
+                        this.invisible().group_hover("tree-line", |s| s.visible())
+                    })
                     // The row below must not take the click as well.
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child({
@@ -249,7 +266,7 @@ impl BrussoApp {
                         Button::new(("tree-more", id))
                             .ghost()
                             .xsmall()
-                            .icon(IconName::Ellipsis)
+                            .child(icon("ellipsis").size(r(18.)).text_color(dots))
                             .dropdown_menu(move |menu, _, _| {
                                 Self::tree_menu(view.clone(), path.clone(), folder, root, menu)
                             })
@@ -332,20 +349,18 @@ impl BrussoApp {
                 let lead = match &row.kind {
                     RowKind::Collection { open } | RowKind::Folder { open } => {
                         div().w(r(16.)).text_color(muted).child(
-                            Icon::new(if *open {
-                                IconName::ChevronDown
+                            icon(if *open {
+                                "chevron-down"
                             } else {
-                                IconName::ChevronRight
+                                "chevron-right"
                             })
-                            .size_4(),
+                            .size(r(16.)),
                         )
                     }
                     RowKind::Request { method, broken } => {
                         // An edited method shows before it is saved.
                         let method = panel.and_then(|p| p.method()).or(method.clone());
-                        badge(method.as_deref(), *broken, dark)
-                            .min_w(r(34.))
-                            .mr(r(4.))
+                        badge(method.as_deref(), *broken, dark).min_w(r(34.))
                     }
                 };
                 let (view, path) = (view.clone(), row.path.clone());
@@ -363,7 +378,9 @@ impl BrussoApp {
                         cx,
                     )
                     .on_click(
-                        cx.listener(move |this, _, window, cx| this.click_row(index, window, cx)),
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            this.click_row(index, event.click_count() > 1, window, cx)
+                        }),
                     )
                     .map(|line| self.draggable(line, &row, folder, root, cx))
                     .context_menu(move |menu, _, _| {
@@ -378,69 +395,68 @@ impl BrussoApp {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
         let muted = cx.theme().muted_foreground;
+        let colors = theme::colors(cx.theme().is_dark());
+        let line = theme::hex(colors.sidebar_line);
 
-        let bring = {
+        let add = {
             let this = this.clone();
-            bruno::action_small("open-or-import", "folder-open")
-                .tooltip("Open or import a collection")
+            bruno::action_small("add", "plus")
+                .tooltip("Add a collection")
                 .dropdown_menu(move |menu, _, _| {
-                    let (open, import) = (this.clone(), this.clone());
-                    let (cloned, bruno) = (this.clone(), this.clone());
+                    let (new, open, import) = (this.clone(), this.clone(), this.clone());
                     menu.item(
-                        bruno::item("Open collection…").on_click(move |_, window, cx| {
+                        bruno::item("Create collection").on_click(move |_, window, cx| {
+                            new.update(cx, |this, cx| this.new_collection(window, cx))
+                        }),
+                    )
+                    .item(
+                        bruno::item("Open collection").on_click(move |_, window, cx| {
                             open.update(cx, |this, cx| this.pick_folder(window, cx))
                         }),
                     )
-                    .item(bruno::item("Import…").on_click(move |_, window, cx| {
-                        import.update(cx, |this, cx| this.import_file(window, cx))
-                    }))
                     .item(
-                        bruno::item("Clone repository…").on_click(move |_, window, cx| {
-                            cloned.update(cx, |this, cx| this.clone_repository(window, cx))
-                        }),
-                    )
-                    .item(
-                        bruno::item("Open what Bruno has").on_click(move |_, _, cx| {
-                            bruno.update(cx, |this, cx| this.import_bruno(cx))
+                        bruno::item("Import collection").on_click(move |_, window, cx| {
+                            import.update(cx, |this, cx| this.import_file(window, cx))
                         }),
                     )
                 })
+        };
+        let sort = if self.sorted == Some(true) {
+            "Sort Z-A"
+        } else {
+            "Sort A-Z"
         };
         let more = {
             let this = this.clone();
             bruno::action_small("sidebar-more", "dots-vertical")
                 .tooltip("More actions")
                 .dropdown_menu(move |menu, _, _| {
-                    let (close, save, history) = (this.clone(), this.clone(), this.clone());
-                    menu.item(bruno::item("Close all").on_click(move |_, _, cx| {
+                    let (sorted, close, terminal) = (this.clone(), this.clone(), this.clone());
+                    menu.item(bruno::item(sort).on_click(move |_, _, cx| {
+                        sorted.update(cx, |this, cx| this.sort_collections(cx))
+                    }))
+                    .item(bruno::item("Close all").on_click(move |_, _, cx| {
                         close.update(cx, |this, cx| this.close_all_collections(cx))
                     }))
-                    .item(bruno::item("Save all").on_click(move |_, _, cx| {
-                        save.update(cx, |this, cx| {
-                            if this.save_all(cx) {
-                                this.message = None;
-                                cx.notify();
-                            }
-                        })
-                    }))
-                    .item(bruno::item("History…").on_click(move |_, window, cx| {
-                        history.update(cx, |this, cx| this.open_history(window, cx))
+                    .item(bruno::item("Open in Terminal").on_click(move |_, _, cx| {
+                        terminal.update(cx, |this, cx| this.open_terminal(cx))
                     }))
                 })
         };
 
         let header = h_flex()
-            .h(r(28.))
+            .h(r(29.))
             .flex_shrink_0()
-            .pl(r(8.))
-            .pr(r(4.))
-            .gap(r(1.))
+            .pl(r(12.))
+            .pr(r(5.))
+            .gap(r(3.))
             .items_center()
+            .border_b_1()
+            .border_color(line)
             .child(
                 div()
-                    .w(r(24.))
-                    .pr(r(6.))
-                    .child(Icon::new(IconName::Box).size_4().text_color(muted)),
+                    .mr(r(7.))
+                    .child(icon("box").size(r(16.)).text_color(muted)),
             )
             .child(
                 div()
@@ -458,25 +474,50 @@ impl BrussoApp {
                         ),
                 )
             })
-            .child(
-                bruno::action_small("add", "plus")
-                    .tooltip("Create collection")
-                    .on_click(cx.listener(|this, _, window, cx| this.new_collection(window, cx))),
-            )
-            .child(bring)
+            .child(add)
             .child(more);
+
+        // Bruno's sections at the foot of the sidebar.
+        let mocks = h_flex()
+            .h(r(29.))
+            .flex_shrink_0()
+            .pl(r(12.))
+            .pr(r(5.))
+            .items_center()
+            .border_t_1()
+            .border_color(line)
+            .child(
+                div()
+                    .mr(r(10.))
+                    .child(icon("server").size(r(16.)).text_color(muted)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(r(theme::SMALL))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Mock Servers"),
+            )
+            .child(
+                bruno::action_small("add-mock", "plus")
+                    .tooltip("Mock server")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(root) = this.root() {
+                            this.command(super::Command::Mock, root, window, cx);
+                        }
+                    })),
+            );
 
         let count = self.rows.len();
         v_flex()
             .size_full()
-            .pt(r(4.))
             .bg(cx.theme().sidebar)
             .child(header)
             .when(self.search_open, |column| {
                 column.child(
                     div()
                         .px_2()
-                        .pb_1()
+                        .pt_1()
                         .child(Input::new(&self.search).small().cleanable(true)),
                 )
             })
@@ -484,8 +525,10 @@ impl BrussoApp {
                 uniform_list("tree", count, move |range, _, cx| {
                     this.update(cx, |this, cx| this.tree_rows(range, cx))
                 })
+                .mt(r(6.))
                 .flex_1()
                 .min_h_0(),
             )
+            .child(mocks)
     }
 }

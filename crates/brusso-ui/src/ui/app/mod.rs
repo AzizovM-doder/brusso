@@ -94,6 +94,11 @@ pub struct BrussoApp {
     panels: HashMap<PathBuf, Entity<RequestPanel>>,
     tabs: Vec<TabKey>,
     active: Option<TabKey>,
+    /// The tab a single click of the tree opened: the next one takes its
+    /// place, unless it was double-clicked or edited.
+    preview: Option<TabKey>,
+    /// The order of the sidebar's collections: A-Z, Z-A, or as opened.
+    sorted: Option<bool>,
     environments: Option<Entity<EnvEditor>>,
     runner: Option<Entity<RunView>>,
     preferences: Option<Entity<settings::Preferences>>,
@@ -351,6 +356,8 @@ impl BrussoApp {
             panels: HashMap::new(),
             tabs: Vec::new(),
             active: None,
+            sorted: None,
+            preview: None,
             environments: None,
             runner: None,
             preferences: None,
@@ -1048,10 +1055,60 @@ impl BrussoApp {
     }
 
     /// The lines of the sidebar: each collection with its tree below it.
+    /// A-Z, then Z-A, then the order they were opened in.
+    fn sort_collections(&mut self, cx: &mut Context<Self>) {
+        self.sorted = match self.sorted {
+            None => Some(true),
+            Some(true) => Some(false),
+            Some(false) => None,
+        };
+        self.refresh_rows(cx);
+        cx.notify();
+    }
+
+    /// The system's terminal, in the folder of the open collection.
+    fn open_terminal(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root() else {
+            return;
+        };
+        let started = [
+            "xdg-terminal-exec",
+            "ptyxis",
+            "kgx",
+            "gnome-terminal",
+            "konsole",
+            "xfce4-terminal",
+            "x-terminal-emulator",
+            "xterm",
+        ]
+        .iter()
+        .any(|name| {
+            let mut command = std::process::Command::new(name);
+            command.current_dir(&root);
+            // These two start a new window only when told to.
+            if *name == "ptyxis" {
+                command.arg("--new-window");
+            }
+            command.spawn().is_ok_and(|mut child| {
+                std::thread::spawn(move || child.wait());
+                true
+            })
+        });
+        self.message = (!started).then(|| "No terminal program was found".to_string());
+        cx.notify();
+    }
+
     fn refresh_rows(&mut self, cx: &App) {
         let query = self.search.read(cx).value().trim().to_lowercase();
         self.rows.clear();
-        for collection in &self.collections {
+        let mut collections: Vec<&Collection> = self.collections.iter().collect();
+        if let Some(ascending) = self.sorted {
+            collections.sort_by_key(|c| c.name.to_lowercase());
+            if !ascending {
+                collections.reverse();
+            }
+        }
+        for collection in collections {
             let open = !query.is_empty() || !self.collapsed.contains(&collection.root);
             let inside: Vec<Row> = if !query.is_empty() {
                 // Matching requests with the folders that lead to them.
@@ -1091,7 +1148,55 @@ impl BrussoApp {
         }
     }
 
-    fn click_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens a request of the tree in Bruno's preview tab.
+    fn preview_file(
+        &mut self,
+        path: PathBuf,
+        twice: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = self
+            .tabs
+            .iter()
+            .any(|t| matches!(t, TabKey::File(p) | TabKey::App(p) if *p == path));
+        self.open_file(path, FileKind::Request, window, cx);
+        let Some(tab) = self.active.clone() else {
+            return;
+        };
+        if twice {
+            if self.preview.as_ref() == Some(&tab) {
+                self.preview = None;
+            }
+            return;
+        }
+        if opened {
+            return;
+        }
+        if let Some(last) = self.preview.replace(tab.clone()) {
+            let edited = matches!(&last, TabKey::File(p)
+                if self.panels.get(p).is_some_and(|p| p.read(cx).is_edited()));
+            if last != tab && !edited && self.tabs.contains(&last) {
+                // The new tab stands where the old preview was.
+                self.tabs.retain(|t| *t != tab);
+                if let Some(at) = self.tabs.iter().position(|t| *t == last) {
+                    self.close_tab(last, window, cx);
+                    let at = at.min(self.tabs.len());
+                    self.tabs.insert(at, tab.clone());
+                    self.active = Some(tab);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn click_row(
+        &mut self,
+        index: usize,
+        twice: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(row) = self.rows.get(index).cloned() else {
             return;
         };
@@ -1104,7 +1209,7 @@ impl BrussoApp {
                 self.refresh_rows(cx);
                 cx.notify();
             }
-            RowKind::Request { .. } => self.open_file(row.path, FileKind::Request, window, cx),
+            RowKind::Request { .. } => self.preview_file(row.path, twice, window, cx),
         }
     }
 
@@ -1796,7 +1901,11 @@ impl BrussoApp {
 
     fn zoom(&mut self, steps: i32, window: &mut Window, cx: &mut Context<Self>) {
         self.session.update(cx, |session, _| {
-            session.settings.zoom = session.settings.zoomed(steps);
+            session.settings.zoom = if steps == 0 {
+                brusso_run::config::Settings::default().zoom
+            } else {
+                session.settings.zoomed(steps)
+            };
             let _ = session.store.save_settings(&session.settings);
         });
         self.restyle(window, cx);

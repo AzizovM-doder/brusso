@@ -20,6 +20,7 @@ fn pair(name: &str, value: &str, enabled: bool) -> KeyValue {
         name: name.to_string(),
         value: value.to_string(),
         enabled,
+        description: String::new(),
     }
 }
 

@@ -730,7 +730,6 @@ impl RequestPanel {
         v_flex()
             .size_full()
             .child(self.socket_bar(socket, cx))
-            .children(self.variable_strip(cx))
             .child(
                 div()
                     .flex_1()

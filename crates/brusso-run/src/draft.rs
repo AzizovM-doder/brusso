@@ -170,6 +170,7 @@ pub fn set_rows(doc: &mut Document, block: &str, rows: &[KeyValue]) {
                 entry.value = Value::Text(row.value.clone());
             }
             entry.enabled = row.enabled;
+            entry.set_description(&row.description);
             entry
         })
         .collect();
@@ -353,9 +354,17 @@ pub fn set_url(doc: &mut Document, url: &str) {
                 name: name.to_string(),
                 value: value.to_string(),
                 enabled: true,
+                description: String::new(),
             }
         })
         .collect();
+    // The address holds no descriptions: a row keeps the one it had.
+    let mut old: Vec<KeyValue> = doc.query_params();
+    for row in &mut rows {
+        if let Some(at) = old.iter().position(|o| o.enabled && o.name == row.name) {
+            row.description = old.remove(at).description;
+        }
+    }
     rows.extend(doc.query_params().into_iter().filter(|p| !p.enabled));
     let block = query_block(doc);
     set_rows(doc, block, &rows);
@@ -379,6 +388,7 @@ fn sync_path_params(doc: &mut Document, base: &str) {
                     name: name.to_string(),
                     value: String::new(),
                     enabled: true,
+                    description: String::new(),
                 }),
         );
     }

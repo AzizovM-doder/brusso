@@ -166,6 +166,7 @@ fn body(out: &mut String, doc: &Document) {
                         PartValue::Files(paths) => format!("file: {}", paths.join(", ")),
                     },
                     enabled: field.enabled,
+                    description: String::new(),
                 })
                 .collect();
             table(out, "Multipart form", &fields);

@@ -310,6 +310,7 @@ fn environment_file(path: &Path) -> Result<Environment, String> {
                 name,
                 value,
                 enabled,
+                description: String::new(),
             })
         })
         .collect();
@@ -413,6 +414,7 @@ fn context(
             name: name.clone(),
             value: value.clone(),
             enabled: true,
+            description: String::new(),
         });
     }
     context.environment = Some(environment);

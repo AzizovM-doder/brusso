@@ -305,6 +305,7 @@ pub fn open(
         name: String::new(),
         value: String::new(),
         enabled: true,
+        description: String::new(),
     });
     let rows = cx.new(|cx| RowsEditor::new("secrets", false, &entries, window, cx));
     let chosen = session.read(cx).settings.secret_files.get(&root).cloned();

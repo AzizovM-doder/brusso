@@ -162,6 +162,7 @@ fn row(name: impl Into<String>, value: impl Into<String>, enabled: bool) -> KeyV
         name: name.into(),
         value: value.into(),
         enabled,
+        description: String::new(),
     }
 }
 

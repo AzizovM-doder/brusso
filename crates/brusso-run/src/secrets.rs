@@ -959,6 +959,7 @@ mod tests {
                 name: name.to_string(),
                 value: value.to_string(),
                 enabled: true,
+                description: String::new(),
             })
             .collect();
         let external = External {

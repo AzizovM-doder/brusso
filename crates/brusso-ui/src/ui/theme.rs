@@ -60,6 +60,13 @@ pub struct Colors {
     /// Between the panes, around the URL and the menus.
     pub border: u32,
     pub table_border: u32,
+    /// The open request's line of the sidebar, and its edges.
+    pub row_selected: u32,
+    pub row_selected_line: u32,
+    /// Between the parts of the sidebar.
+    pub sidebar_line: u32,
+    /// Text that acts as a link, like "Bulk Edit".
+    pub link: u32,
     pub input_border: u32,
     pub foreground: u32,
     /// Headings of tables.
@@ -90,6 +97,10 @@ const LIGHT: Colors = Colors {
     indent: 0xe5e5e5,
     border: 0xe5e5e5,
     table_border: 0xefefef,
+    row_selected: 0xeaeaea,
+    row_selected_line: 0xcccccc,
+    sidebar_line: 0xeaeaea,
+    link: 0x346ab2,
     input_border: 0xcccccc,
     foreground: 0x343434,
     heading: 0x666666,
@@ -116,6 +127,10 @@ const DARK: Colors = Colors {
     indent: 0x26292b,
     border: 0x333333,
     table_border: 0x2a2a2a,
+    row_selected: 0x37373d,
+    row_selected_line: 0x4a4a52,
+    sidebar_line: 0x2a2a2a,
+    link: 0x8bc2f9,
     input_border: 0x444444,
     foreground: 0xcccccc,
     heading: 0xcccccc,

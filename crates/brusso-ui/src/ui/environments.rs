@@ -113,6 +113,7 @@ impl EnvEditor {
                 name: v.name.clone(),
                 value: v.value.clone(),
                 enabled: v.enabled,
+                description: String::new(),
             };
             self.shared = found.is_some_and(|g| g.file.is_some());
             (

@@ -47,6 +47,9 @@ macro_rules! tabler {
 
 tabler![
     "app-window",
+    "menu-2",
+    "help",
+    "sort-a-z",
     "keyboard",
     "dots-vertical",
     "checks",

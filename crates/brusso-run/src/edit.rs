@@ -228,6 +228,7 @@ fn fill(file: &Path, spec: &Curl, graphql: bool) -> io::Result<()> {
             name: name.clone(),
             value: value.clone(),
             enabled: true,
+            description: String::new(),
         })
         .collect();
     if !headers.is_empty() {

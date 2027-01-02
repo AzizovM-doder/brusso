@@ -51,7 +51,7 @@ use super::{
     session::Session,
     theme::{self, r},
     tools,
-    vars::{self, Known, Meaning},
+    vars::Known,
 };
 use crate::{draft, response, runner, save};
 
@@ -320,7 +320,14 @@ fn table(
     cx: &mut Context<RequestPanel>,
     subscriptions: &mut Vec<Subscription>,
 ) -> Entity<RowsEditor> {
-    let editor = cx.new(|cx| RowsEditor::new(id, fixed, &rows, window, cx));
+    let editor = cx.new(|cx| {
+        let editor = RowsEditor::new(id, fixed, &rows, window, cx).described();
+        match block {
+            "vars:post-response" => editor.value_label("Expr"),
+            "assert" => editor.assertion(&rows, window, cx),
+            _ => editor,
+        }
+    });
     subscriptions.push(
         cx.subscribe(&editor, move |this, editor, _: &RowsChanged, cx| {
             let rows = editor.read(cx).values(cx);
@@ -387,7 +394,8 @@ impl RequestPanel {
             ),
         );
 
-        let query = cx.new(|cx| RowsEditor::new("query", false, &doc.query_params(), window, cx));
+        let query = cx
+            .new(|cx| RowsEditor::new("query", false, &doc.query_params(), window, cx).described());
         subs.push(cx.subscribe_in(
             &query,
             window,
@@ -1025,6 +1033,7 @@ impl RequestPanel {
                         name: name.clone(),
                         value: value.clone(),
                         enabled: true,
+                        description: String::new(),
                     }),
                 }
                 edit::save_environment(&root, &env, &variables, &secrets)
@@ -1058,22 +1067,6 @@ impl RequestPanel {
             }
         }
         cx.notify();
-    }
-
-    fn ask_variable(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity();
-        dialogs::questions(
-            "Set variable",
-            vec![name],
-            "Save",
-            window,
-            cx,
-            move |answers, _, cx| {
-                if let Some((name, value)) = answers.into_iter().next() {
-                    this.update(cx, |this, cx| this.set_variable(name, value, cx));
-                }
-            },
-        );
     }
 
     fn selection_to_variable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1296,50 +1289,6 @@ impl RequestPanel {
         }
     }
 
-    /// The variables the request uses that have no value, under the address.
-    /// A click gives one.
-    fn variable_strip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let text = self.doc.to_bru().unwrap_or_default();
-        let list = self.known.0.borrow();
-        let mut names: Vec<&str> = Vec::new();
-        for placeholder in vars::placeholders(&text) {
-            if !names.contains(&placeholder.name)
-                && matches!(Known::meaning(&list, placeholder.name), Meaning::Unknown)
-            {
-                names.push(placeholder.name);
-            }
-        }
-        if names.is_empty() {
-            return None;
-        }
-        let red = theme::variable_color(false, cx.theme().is_dark());
-        let chips: Vec<_> = names
-            .into_iter()
-            .take(12)
-            .enumerate()
-            .map(|(index, name)| {
-                let name = name.to_string();
-                Button::new(("variable", index))
-                    .ghost()
-                    .xsmall()
-                    .text_color(red)
-                    .tooltip("Set in the chosen environment")
-                    .label(format!("{name}: not set"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.ask_variable(name.clone(), window, cx)
-                    }))
-            })
-            .collect();
-        Some(
-            h_flex()
-                .px(r(16.))
-                .pb(r(4.))
-                .gap(r(4.))
-                .flex_wrap()
-                .children(chips),
-        )
-    }
-
     /// Keeps the cookies the answer set and notes what was sent.
     fn remember(&self, outcome: &Outcome, cx: &mut Context<Self>) {
         self.session.update(cx, |session, cx| {
@@ -1554,7 +1503,7 @@ impl RequestPanel {
 
         let method_menu = bruno::button("method")
             .ghost()
-            .dropdown_caret(true)
+            .px(r(8.))
             .child(
                 div()
                     .text_size(r(theme::SMALL))
@@ -1597,7 +1546,7 @@ impl RequestPanel {
 
         h_flex()
             .px(r(16.))
-            .pt(r(12.))
+            .pt(r(11.))
             .pb(r(16.))
             .gap(r(8.))
             .items_center()
@@ -1606,8 +1555,8 @@ impl RequestPanel {
                     .flex_1()
                     .min_w_0()
                     .h(r(33.6))
-                    .px(r(2.))
-                    .gap(r(4.))
+                    .px(r(1.))
+                    .gap(r(2.))
                     .items_center()
                     .rounded(r(6.))
                     .border_1()
@@ -1617,6 +1566,7 @@ impl RequestPanel {
                         div().flex_1().min_w_0().child(
                             Input::new(&self.url)
                                 .appearance(false)
+                                .px(gpui::px(0.))
                                 .text_size(r(theme::TEXT)),
                         ),
                     )
@@ -1951,7 +1901,13 @@ impl RequestPanel {
 
     fn request_content(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let section = |title: &'static str| div().pt_2().pb_1().text_color(muted).child(title);
+        let section = |title: &'static str| {
+            div()
+                .pb(r(11.))
+                .text_size(r(theme::SMALL))
+                .text_color(muted)
+                .child(title)
+        };
         let code = |state: &Entity<EditorState>| {
             div().flex_1().min_h_0().child(Editor::new(state).h_full())
         };
@@ -1970,15 +1926,25 @@ impl RequestPanel {
             RequestTab::Params => v_flex()
                 .child(section("Query"))
                 .child(self.query.clone())
+                .child(
+                    h_flex()
+                        .gap(r(8.))
+                        .pb(r(13.))
+                        .items_center()
+                        .text_size(r(theme::SMALL))
+                        .text_color(muted)
+                        .child("Path")
+                        .child(icon("help").size(r(14.))),
+                )
                 .when(!self.doc.path_params().is_empty(), |this| {
-                    this.child(section("Path")).child(self.path_params.clone())
+                    this.child(self.path_params.clone())
                 })
                 .into_any_element(),
             RequestTab::Headers => self.headers.clone().into_any_element(),
             RequestTab::Vars => v_flex()
-                .child(section("Pre-request"))
+                .child(section("Pre Request"))
                 .child(self.vars.clone())
-                .child(section("Post-response (name, JavaScript expression)"))
+                .child(section("Post Response"))
                 .child(self.response_vars.clone())
                 .into_any_element(),
             RequestTab::Body => self.body_tab(cx),
@@ -1991,10 +1957,7 @@ impl RequestPanel {
                 .child(section("Post-response"))
                 .child(code(&self.post_script))
                 .into_any_element(),
-            RequestTab::Assert => v_flex()
-                .child(section("Expression and operator, e.g. res.status / eq 200"))
-                .child(self.assertions.clone())
-                .into_any_element(),
+            RequestTab::Assert => v_flex().child(self.assertions.clone()).into_any_element(),
             RequestTab::Tests => v_flex()
                 .size_full()
                 .child(assistant(AiKind::Tests, cx))
@@ -2166,7 +2129,9 @@ impl RequestPanel {
         );
         v_flex()
             .size_full()
-            .px(r(16.))
+            .pl(r(16.))
+            // The table ends where Bruno's does, before the drag handle.
+            .pr(r(23.5))
             .child(
                 h_flex()
                     .gap(r(8.))
@@ -2179,7 +2144,7 @@ impl RequestPanel {
                     .id("request-content")
                     .flex_1()
                     .min_h_0()
-                    .mt(r(16.))
+                    .mt(r(14.5))
                     .pb(r(16.))
                     .when(!fills, |this| this.overflow_y_scroll())
                     .child(self.request_content(cx)),
@@ -2625,9 +2590,9 @@ fn response_placeholder(vertical: bool, dark: bool) -> impl IntoElement {
             .px(r(4.))
             .when(right, |this| this.items_end())
             .children(keys.map(|(label, key)| {
-                div()
+                h_flex()
                     .px(r(4.))
-                    .py(r(8.))
+                    .h(r(35.5))
                     .child(if right { label } else { key })
             }))
     };
@@ -2640,7 +2605,7 @@ fn response_placeholder(vertical: bool, dark: bool) -> impl IntoElement {
                 this.justify_center().p(r(16.))
             } else {
                 // A fifth of the width, as `padding-top: 20%` gives.
-                this.pt(r(96.))
+                this.pt(r(110.)).pl(r(4.))
             }
         })
         .child(
@@ -2653,7 +2618,7 @@ fn response_placeholder(vertical: bool, dark: bool) -> impl IntoElement {
         .child(
             h_flex()
                 .items_start()
-                .mt(r(if vertical { 8. } else { 16. }))
+                .mt(r(if vertical { 8. } else { 17. }))
                 .child(column(true))
                 .child(column(false)),
         )
@@ -2746,18 +2711,33 @@ impl Render for RequestPanel {
         v_flex()
             .size_full()
             .child(self.title_bar(cx))
-            .when(request, |this| {
-                this.child(self.url_bar(cx))
-                    .children(self.variable_strip(cx))
-            })
+            .when(request, |this| this.child(self.url_bar(cx)))
             .child(div().flex_1().min_h_0().child(if request {
                 let split = if vertical {
                     v_resizable("split-below")
                 } else {
                     h_resizable("split")
                 };
+                let rem = window.rem_size();
+                let css = |v: f32| r(v).to_pixels(rem);
+                let settings = &self.session.read(cx).settings;
+                let size = if vertical {
+                    css(380.)
+                } else {
+                    let sidebar = if settings.sidebar_hidden {
+                        css(0.)
+                    } else {
+                        css(250.)
+                    };
+                    // And the drag handle beside it.
+                    ((window.viewport_size().width - sidebar) / 2.2).max(css(350.)) + css(7.5)
+                };
                 split
-                    .child(resizable_panel().child(self.request_pane(window, cx)))
+                    .child(
+                        resizable_panel()
+                            .size(size)
+                            .child(self.request_pane(window, cx)),
+                    )
                     .child(resizable_panel().child(self.response_pane(window, cx)))
                     .into_any_element()
             } else {

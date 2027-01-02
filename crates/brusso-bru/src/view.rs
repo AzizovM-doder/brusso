@@ -12,6 +12,8 @@ pub struct KeyValue {
     pub name: String,
     pub value: String,
     pub enabled: bool,
+    /// The `@description(...)` line above the pair; empty when there is none.
+    pub description: String,
 }
 
 impl From<&Entry> for KeyValue {
@@ -20,6 +22,7 @@ impl From<&Entry> for KeyValue {
             name: entry.key.clone(),
             value: entry.text().to_string(),
             enabled: entry.enabled,
+            description: entry.description(),
         }
     }
 }
@@ -348,6 +351,7 @@ impl From<&Document> for Environment {
                     name: item.name.clone(),
                     value: String::new(),
                     enabled: item.enabled,
+                    description: String::new(),
                 })
                 .collect(),
             _ => Vec::new(),

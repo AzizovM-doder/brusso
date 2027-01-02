@@ -390,6 +390,7 @@ fn apply(doc: &mut Document, output: &Output) {
                 name: name.clone(),
                 value: value.clone(),
                 enabled: true,
+                description: String::new(),
             })
             .collect();
         draft::set_rows(doc, "headers", &rows);

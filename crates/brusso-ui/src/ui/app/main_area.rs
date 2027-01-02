@@ -93,18 +93,24 @@ impl BrussoApp {
                             })
                         })
                     };
-                    menu.item(entry("Mock server…", Command::Mock))
-                        .item(entry("Proxy and certificates…", Command::Network))
-                        .item(entry("Secret manager…", Command::Secrets))
-                        .separator()
-                        .item(entry("Collection settings", Command::Settings))
+                    let history = view.clone();
+                    menu.item(bruno::item("History").on_click(move |_, window, cx| {
+                        history.update(cx, |this, cx| this.open_history(window, cx))
+                    }))
+                    .item(entry("Mock server…", Command::Mock))
+                    .item(entry("Proxy and certificates…", Command::Network))
+                    .item(entry("Secret manager…", Command::Secrets))
+                    .separator()
+                    .item(entry("Collection settings", Command::Settings))
                 })
         };
         h_flex()
-            .h(r(40.))
+            .h(r(43.5))
+            .pt(r(2.))
             .flex_shrink_0()
-            .px(r(16.))
-            .gap(r(6.))
+            .pl(r(16.))
+            .pr(r(16.))
+            .gap(r(8.))
             .items_center()
             .child(
                 div()
@@ -162,6 +168,7 @@ impl BrussoApp {
                 },
             };
             let (open, close, middle) = (tab.clone(), tab.clone(), tab.clone());
+            let preview = !edited && self.preview.as_ref() == Some(tab);
             h_flex()
                 .id(("tab", index))
                 .group("request-tab")
@@ -170,6 +177,8 @@ impl BrussoApp {
                 .max_w(r(180.))
                 .px(r(8.))
                 .gap(r(4.))
+                .relative()
+                .when(preview, |this| this.italic())
                 .items_center()
                 .cursor_pointer()
                 .border_1()
@@ -177,7 +186,7 @@ impl BrussoApp {
                     if active {
                         // Open tabs join the page below, over the line.
                         this.h(r(38.))
-                            .pb(r(4.))
+                            .pb(r(6.))
                             .bg(background)
                             .border_color(line)
                             .border_b_0()
@@ -195,40 +204,38 @@ impl BrussoApp {
                 })
                 .children(method.map(|m| badge(Some(&m), false, dark).mr(r(2.))))
                 .child(div().flex_1().min_w_0().truncate().child(name))
+                // As Bruno's, the dot of an unsaved tab and the close button
+                // sit over the end of the name and take no room of their own.
+                .when(edited, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .right(r(3.))
+                            .top(r(11.))
+                            .size(r(8.))
+                            .rounded_full()
+                            .bg(draft)
+                            .group_hover("request-tab", |s| s.invisible()),
+                    )
+                })
                 .child(
-                    // The dot of an unsaved tab gives way to the close button.
                     div()
-                        .relative()
-                        .size(r(20.))
-                        .flex_shrink_0()
-                        .when(edited, |this| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .top(r(6.))
-                                    .left(r(6.))
-                                    .size(r(8.))
-                                    .rounded_full()
-                                    .bg(draft)
-                                    .group_hover("request-tab", |s| s.invisible()),
-                            )
-                        })
+                        .absolute()
+                        .right(r(1.))
+                        .top(r(5.))
+                        .invisible()
+                        .group_hover("request-tab", |s| s.visible())
                         .child(
-                            div()
-                                .when(edited || !active, |this| {
-                                    this.invisible().group_hover("request-tab", |s| s.visible())
-                                })
-                                .child(
-                                    Button::new(("close-tab", index))
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(IconName::X)
-                                        .text_color(icon)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.close_tab(close.clone(), window, cx)
-                                        })),
-                                ),
+                            Button::new(("close-tab", index))
+                                .ghost()
+                                .xsmall()
+                                .bg(background)
+                                .icon(IconName::X)
+                                .text_color(icon)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.close_tab(close.clone(), window, cx)
+                                })),
                         ),
                 )
                 .on_mouse_down(
@@ -237,7 +244,13 @@ impl BrussoApp {
                         this.close_tab(middle.clone(), window, cx)
                     }),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.show(open.clone(), cx)))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                    // A second click keeps a preview tab.
+                    if event.click_count() > 1 {
+                        this.preview = None;
+                    }
+                    this.show(open.clone(), cx)
+                }))
         });
         let tabs: Vec<_> = tabs.collect();
         div()
@@ -246,7 +259,7 @@ impl BrussoApp {
             .child(
                 div()
                     .absolute()
-                    .bottom_0()
+                    .bottom(r(2.))
                     .left_0()
                     .right_0()
                     .h(gpui::px(1.))
@@ -255,14 +268,14 @@ impl BrussoApp {
             .child(
                 h_flex()
                     .id("tabs")
-                    .h(r(40.))
-                    .px(r(8.))
+                    .h(r(39.5))
+                    .px(r(11.))
                     .gap(r(3.))
                     .items_end()
                     .overflow_x_scroll()
                     .children(tabs)
                     .child(
-                        div().mb(r(4.)).flex_shrink_0().child(
+                        div().mb(r(4.)).ml(r(13.)).flex_shrink_0().child(
                             bruno::icon_button("new-tab", IconName::Plus)
                                 .tooltip("New request (Ctrl+N)")
                                 .on_click(cx.listener(|this, _, window, cx| {

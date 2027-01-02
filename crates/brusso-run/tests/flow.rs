@@ -518,6 +518,7 @@ fn edit_files(folder: &Folder, root: &std::path::Path, extension: &str) {
         name: name.into(),
         value: value.into(),
         enabled: true,
+        description: String::new(),
     };
     edit::save_environment(root, "dev", &[variable("a", "1")], &[variable("key", "")]).unwrap();
     edit::save_environment(root, "dev", &[variable("a", "2")], &[variable("key", "")]).unwrap();

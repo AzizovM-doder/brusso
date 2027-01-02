@@ -244,6 +244,7 @@ fn form_rows(data: &str) -> Option<Vec<KeyValue>> {
                 name,
                 value: decode(value)?,
                 enabled: true,
+                description: String::new(),
             })
         })
         .collect()
