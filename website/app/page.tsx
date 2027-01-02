@@ -13,7 +13,7 @@ function Shot({ src, dark, alt }: { src: string; dark?: string; alt: string }) {
 
 function Feature({ kicker, title, points, children }: { kicker: string; title: string; points: string[]; children: React.ReactNode }) {
   return (
-    <div className="grid items-center gap-8 py-12 lg:grid-cols-[2fr_3fr] lg:[&:nth-child(even)>div:first-child]:order-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-8 py-12 lg:grid-cols-[2fr_3fr] lg:[&:nth-child(even)>div:first-child]:order-2">
       <div>
         <p className="font-mono text-xs tracking-widest text-accent uppercase">{kicker}</p>
         <h3 className="mt-2 text-2xl font-semibold">{title}</h3>

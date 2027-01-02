@@ -62,7 +62,7 @@ export default function Docs() {
     </ul>
   );
   return (
-    <div className="mx-auto grid max-w-6xl gap-10 px-5 py-12 lg:grid-cols-[220px_minmax(0,1fr)]">
+    <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] gap-10 px-5 py-12 lg:grid-cols-[220px_minmax(0,1fr)]">
       <aside>
         <details className="rounded-lg border border-line p-3 lg:hidden">
           <summary className="cursor-pointer font-medium">On this page</summary>
