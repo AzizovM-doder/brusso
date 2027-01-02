@@ -64,7 +64,7 @@ Of the 43 parts on the list, **0 parts are confirmed 1:1**: the pixel comparison
 
 | Area | Code | Partial | Missing | Present |
 |---|--:|--:|--:|---|
-| Frame (shell) | 6 | 0 | 3 | `█████████████░░░░░░░` 67% |
+| Shell | 6 | 0 | 3 | `█████████████░░░░░░░` 67% |
 | Tabs and request | 3 | 8 | 0 | `████████████████████` 100% |
 | Response | 3 | 5 | 0 | `████████████████████` 100% |
 | Screens and dialogs | 2 | 11 | 2 | `█████████████████░░░` 87% |
