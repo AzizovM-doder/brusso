@@ -4,27 +4,27 @@
 
 # Brusso
 
-**Клиенти API барои desktop, ки бо Rust сохта шудааст**
+**A desktop API client built with Rust**
 
-[**Боргирӣ**](#боргирӣ)  ·  [Вебсайт](https://brusso.vercel.app)  ·  [Имкониятҳо](#имкониятҳо)  ·  [Муқоиса бо Bruno](#муқоиса-бо-bruno)  ·  [Сохтан аз code](#сохтан-аз-code)  ·  [Ҳуҷҷат](#ҳуҷҷати-муфассал)
+[**Download**](#download)  ·  [Website](https://brusso.vercel.app)  ·  [Features](#features)  ·  [Comparison with Bruno](#comparison-with-bruno)  ·  [Build from source](#build-from-source)  ·  [Documentation](#detailed-documentation)
 
 <a href="website/public/screens/request-light.png">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="website/public/screens/request-dark.png">
-<img src="website/public/screens/request-light.png" alt="Brusso: request-и GET ва ҷавоби JSON" width="900">
+<img src="website/public/screens/request-light.png" alt="Brusso: a GET request and its JSON response" width="900">
 </picture>
 </a>
 
 </div>
 
-Клиенти desktop барои API бо Rust, мувофиқ бо файлҳои `.bru` ва YAML
-(OpenCollection)-и Bruno. Electron ва Node.js лозим нест: тиреза бо GPUI кашида мешавад, файлҳои шумо ҳамон `.bru` ва YAML мемонанд.
+A desktop API client in Rust, compatible with Bruno's `.bru` and YAML
+(OpenCollection) files. No Electron or Node.js needed: the window is drawn with GPUI, and your files stay the same `.bru` and YAML.
 
-Brusso лоиҳаи мустақил аст ва ба лоиҳаи Bruno вобаста нест.
+Brusso is an independent project and is not affiliated with the Bruno project.
 
-## Боргирӣ
+## Download
 
-Пакетҳои Linux (танҳо x86_64: Fedora, Debian 12+, Ubuntu 24.04+) аз репои имзошудаи худи мо меоянд.
+The Linux packages (x86_64 only: Fedora, Debian 12+, Ubuntu 24.04+) come from our own signed repository.
 
 **Fedora**
 
@@ -40,55 +40,55 @@ sudo curl -fsSLo /etc/apt/sources.list.d/brusso.sources https://azizovm-doder.gi
 sudo apt update && sudo apt install brusso
 ```
 
-Тафсилот: [packaging/linux/README.md](packaging/linux/README.md).
+Details: [packaging/linux/README.md](packaging/linux/README.md).
 
-**macOS ва Windows:** CI онҳоро месозад ва месанҷад, вале боргирии нашршуда ҳанӯз нест.
+**macOS and Windows:** CI builds and tests them, but there is no published download yet.
 
-## Имкониятҳо
+## Features
 
 | | |
 |---|---|
-| **Request** | HTTP, GraphQL, WebSocket, gRPC, SSE; ҳамаи намудҳои body |
-| **Auth** | Basic, Bearer, API key, Digest, NTLM, AWS v4, OAuth 1 ва 2, WSSE, EdgeGrid |
-| **Файлҳо** | `.bru` ва OpenCollection YAML, бе import |
-| **Тест** | Script, assert, Runner, `brusso run` барои CI |
-| **Git** | diff, commit, pull, push, branch ва merge аз дохили барнома |
+| **Request** | HTTP, GraphQL, WebSocket, gRPC, SSE; all body types |
+| **Auth** | Basic, Bearer, API key, Digest, NTLM, AWS v4, OAuth 1 and 2, WSSE, EdgeGrid |
+| **Files** | `.bru` and OpenCollection YAML, no import needed |
+| **Testing** | Script, assert, Runner, `brusso run` for CI |
+| **Git** | diff, commit, pull, push, branch and merge from inside the app |
 | **Import / Export** | Postman, OpenAPI, Swagger, Insomnia, WSDL → Postman, OpenAPI |
-| **Иловагӣ** | Mock server, ҳуҷҷати HTML, App-ҳо, secret manager, AI assistant |
+| **Extras** | Mock server, HTML docs, Apps, secret manager, AI assistant |
 
-Secret manager ва AI assistant бо account-ҳои ҳақиқӣ санҷида нашудаанд.
+The secret manager and AI assistant have not been tested with real accounts.
 
-## Муқоиса бо Bruno
+## Comparison with Bruno
 
-Аз 43 қисми рӯйхат **0 қисм 1:1 тасдиқ шудааст**: муқоисаи пиксел бо Bruno-и ҳақиқӣ ҳанӯз оғоз нашудааст. **Код** маънои «аз рӯи коди Bruno сохта шуд»-ро дорад. Фоиз ҳиссаи қисмҳоест, ки ҳастанд (Код + Қисман).
+Of the 43 parts on the list, **0 parts are confirmed 1:1**: the pixel comparison with the real Bruno has not started yet. **Code** means "built from Bruno's code". The percentage is the share of parts that exist (Code + Partial).
 
-| Соҳа | Код | Қисман | Нест | Ҳаст |
+| Area | Code | Partial | Missing | Present |
 |---|--:|--:|--:|---|
-| Чаҳорчӯба (shell) | 6 | 0 | 3 | `█████████████░░░░░░░` 67% |
-| Tab-ҳо ва request | 3 | 8 | 0 | `████████████████████` 100% |
+| Frame (shell) | 6 | 0 | 3 | `█████████████░░░░░░░` 67% |
+| Tabs and request | 3 | 8 | 0 | `████████████████████` 100% |
 | Response | 3 | 5 | 0 | `████████████████████` 100% |
-| Экранҳо ва dialog-ҳо | 2 | 11 | 2 | `█████████████████░░░` 87% |
-| **Ҳамагӣ** | **14** | **24** | **5** | `██████████████████░░` 88% |
+| Screens and dialogs | 2 | 11 | 2 | `█████████████████░░░` 87% |
+| **Total** | **14** | **24** | **5** | `██████████████████░░` 88% |
 
-Рӯйхати пурра: [docs/PARITY.md](docs/PARITY.md). Фарқҳои рафтор дар [ҳуҷҷати муфассал](#ҳуҷҷати-муфассал) ҳастанд.
+Full list: [docs/PARITY.md](docs/PARITY.md). Differences in behavior are in the [detailed documentation](#detailed-documentation).
 
-## Суръат ва RAM
+## Speed and RAM
 
-RAM ва ҳаҷм баъди ҳамаи қисмҳо (бо Phase 7) чен шуданд; суръати оғоз пеш аз онҳо ва аз нав
-чен нашудааст. Release build, Ubuntu 24.04, 4 vCPU, X11-и виртуалӣ (Xvfb),
-бе GPU, demo collection.
+RAM and size were measured after all the parts (including Phase 7); startup speed was measured before them and has not been
+measured again. Release build, Ubuntu 24.04, 4 vCPU, virtual X11 (Xvfb),
+no GPU, demo collection.
 
-| Чӣ | Натиҷа |
+| What | Result |
 |---|---|
-| Оғоз (аз `exec` то пайдо шудани дарахт), 5 маротиба | 267–296 ms |
-| RAM (PSS) баъд аз 30 сония бекорӣ | 150 MB |
-| Ҳаҷми binary | 60 MB |
+| Startup (from `exec` until the tree appears), 5 runs | 267–296 ms |
+| RAM (PSS) after 30 seconds idle | 150 MB |
+| Binary size | 60 MB |
 
-Дар Wayland ва GPU-и ҳақиқӣ чен карда нашудааст.
+Not measured on Wayland or a real GPU.
 
-## Сохтан аз code
+## Build from source
 
-Rust 1.94.1 ё навтар лозим аст (SDK-и Anthropic онро талаб мекунад). Ман танҳо бо Rust 1.100 дар Ubuntu 24.04 санҷидам.
+Rust 1.94.1 or newer is required (the Anthropic SDK needs it). Tested only with Rust 1.100 on Ubuntu 24.04.
 
 Ubuntu / Debian:
 
@@ -98,7 +98,7 @@ sudo apt install build-essential pkg-config cmake libxkbcommon-dev \
   libfontconfig-dev libfreetype-dev libvulkan1 mesa-vulkan-drivers
 ```
 
-Fedora (номи пакетҳо санҷида нашудааст):
+Fedora (package names not tested):
 
 ```bash
 sudo dnf install gcc gcc-c++ pkgconf-pkg-config cmake libxkbcommon-devel \
@@ -106,281 +106,281 @@ sudo dnf install gcc gcc-c++ pkgconf-pkg-config cmake libxkbcommon-devel \
   fontconfig-devel freetype-devel vulkan-loader mesa-vulkan-drivers
 ```
 
-Сохтан ва кушодан:
+Build and open:
 
 ```bash
 cargo build --release -p brusso-ui
 ./target/release/brusso examples/demo-collection
 ```
 
-Бори аввал build дар 4 ядро тақрибан 8 дақиқа гирифт. Агар RAM нарасад,
-`-j 2`-ро илова кунед.
+The first build took about 8 minutes on 4 cores. If you run out of RAM,
+add `-j 2`.
 
-Барои илова кардан ба менюи барномаҳо (бе `sudo`, дар папкаи хонагии худ):
+To add it to the applications menu (without `sudo`, in your own home folder):
 
 ```bash
-./install.sh            # насб ё навсозӣ
-./install.sh uninstall  # нест кардан
+./install.sh            # install or update
+./install.sh uninstall  # remove
 ```
 
-Барои санҷиш environment-и `demo`-ро интихоб кунед (боло, тарафи рост). Он ба
-`jsonplaceholder.typicode.com` мефиристад, ки server-и санҷишии оммавӣ аст.
+To try it out, select the `demo` environment (top right). It sends to
+`jsonplaceholder.typicode.com`, which is a public test server.
 
-### Санҷиш
+### Testing
 
-UI дар X11 (Xvfb) ва Wayland (weston дар дохили он) санҷида шуд, на дар
-GNOME-и ҳақиқӣ ё Fedora. Равзанаҳои интихоби файли система (**Browse…**,
-**Save response to file…**, **Save report**) санҷида нашудаанд. Import/export
-бо converter-ҳои худи Bruno (`@usebruno/converters` 0.26.0) муқоиса шуд, на бо
-Postman. Протоколҳо, proxy, certificate ва Git танҳо бо server ва remote-и
-маҳаллӣ санҷида шуданд.
+The UI was tested on X11 (Xvfb) and Wayland (weston running inside it), not on
+real GNOME or Fedora. The system file picker windows (**Browse…**,
+**Save response to file…**, **Save report**) have not been tested. Import/export
+was compared with Bruno's own converters (`@usebruno/converters` 0.26.0), not with
+Postman. Protocols, proxy, certificates and Git were tested only with local
+servers and remotes.
 
 ```bash
 cargo test --workspace
 ```
 
-Тестҳо ба интернет намебароянд: server-и санҷишӣ дар `127.0.0.1` кор мекунад.
-(Бори аввал cargo crate-ҳоро аз crates.io мегирад.) Digest, NTLM, AWS v4 ва
-OAuth 1 бо мисолҳои расмии стандарт санҷида шудаанд, на бо server-и ҳақиқӣ.
+The tests do not reach the internet: the test server runs on `127.0.0.1`.
+(The first time, cargo downloads crates from crates.io.) Digest, NTLM, AWS v4 and
+OAuth 1 were tested with the official examples from the standards, not with a real server.
 
-## Ҳуҷҷати муфассал
+## Detailed documentation
 
 <details>
-<summary><b>Чӣ кор мекунад</b></summary>
+<summary><b>What works</b></summary>
 
 **Request**
 
-- Методҳо, URL, Params (query ва path), Headers.
+- Methods, URL, Params (query and path), Headers.
 - Body: `json`, `text`, `xml`, `sparql`, `graphql`, `formUrlEncoded`,
   `multipartForm`, `file`.
 - Auth: `basic`, `bearer`, `apikey`, `digest`, `ntlm`, `awsv4`, `oauth1`,
-  `oauth2` (client credentials, password, authorization code бо PKCE,
+  `oauth2` (client credentials, password, authorization code with PKCE,
   implicit; refresh), `wsse`, `akamai-edgegrid`, `inherit`.
-- Vars, Script, Assert, Tests, Docs ва Settings-и request (encodeUrl,
+- Request Vars, Script, Assert, Tests, Docs and Settings (encodeUrl,
   redirect, timeout).
 
 **Collection**
 
-- Sidebar чанд collection-ро дар як вақт нишон медиҳад; folder-ҳо пӯшида
-  оғоз мешаванд ва ҳолати кушода нигоҳ дошта мешавад.
-- **Open collection**: папкаи collection, workspace (`workspace.yml`) ё папкае,
-  ки дар дохилаш collection-ҳо ҳастанд (то 6 сатҳ).
-- Бори аввал (ва аз **+** → **Open what Bruno has**) collection ва
-  workspace-ҳое, ки Bruno кушодааст, аз `preferences.json`-и он гирифта
-  мешаванд. Brusso дар он чизе наменависад.
-- Environment-ҳои global-и workspace (`environments/*.yml`) дар менюи
-  environment ҳамчун **Global environment** ҳастанд. Қимати secret-ҳоро Bruno
-  рамзгузорӣ мекунад, онҳоро дар Brusso як бор аз нав ворид кунед.
-- Мисли Bruno танҳо `.git`, `node_modules`, `environments`-и решавӣ ва рӯйхати
-  `ignore` пинҳон мешаванд; symlink-ҳо пайгирӣ мешаванд.
-- Вақте тиреза боз фаъол мешавад, дарахт аз диск аз нав хонда мешавад.
-- Ҳарду формат: `.bru` (`bruno.json`) ва YAML-и OpenCollection
-  (`opencollection.yml`). Collection-и нав бо YAML сохта мешавад, мисли Bruno.
-- Танзимоти collection ва folder: headers, auth, vars, script, tests; ном ва
+- The sidebar shows several collections at once; folders start
+  closed, and their open state is remembered.
+- **Open collection**: a collection folder, a workspace (`workspace.yml`), or a folder
+  that has collections inside it (up to 6 levels).
+- On first launch (and from **+** → **Open what Bruno has**), the collections and
+  workspaces that Bruno has opened are taken from its `preferences.json`.
+  Brusso writes nothing to it.
+- The workspace's global environments (`environments/*.yml`) are in the
+  environment menu as **Global environment**. Bruno encrypts secret
+  values, so enter them once again in Brusso.
+- As in Bruno, only `.git`, `node_modules`, the root `environments` and the
+  `ignore` list are hidden; symlinks are followed.
+- When the window becomes active again, the tree is reread from disk.
+- Both formats: `.bru` (`bruno.json`) and OpenCollection YAML
+  (`opencollection.yml`). A new collection is created with YAML, as in Bruno.
+- Collection and folder settings: headers, auth, vars, script, tests; name and
   `scripts.flow`; `.env` (`{{process.env.NAME}}`).
-- Request, folder ва collection-и нав; rename, duplicate, delete (клики рост
-  дар дарахт), ҷустуҷӯ, tab-ҳо.
-- Таҳрири environment ва secret variable-ҳо.
-- **Runner**: ҳама request-ҳои collection ё folder, бо натиҷаи тестҳо,
-  `setNextRequest`, `skipRequest`, `stopExecution`; data file (CSV ё JSON),
-  шумораи iteration, ҳисоботи JSON, JUnit ва HTML (**Save report**). Равзанаи
-  интихоби файл барои **Save report** ва **Browse…** санҷида нашудааст;
-  роҳи data file-ро дастӣ низ навиштан мумкин.
+- New request, folder and collection; rename, duplicate, delete (right-click
+  in the tree), search, tabs.
+- Editing environments and secret variables.
+- **Runner**: all requests in a collection or folder, with test results,
+  `setNextRequest`, `skipRequest`, `stopExecution`; data file (CSV or JSON),
+  iteration count, JSON, JUnit and HTML reports (**Save report**). The
+  file picker window for **Save report** and **Browse…** has not been tested;
+  you can also type the data file path by hand.
 
-**Import ва export** (менюи `⋮` дар паҳлӯи **Collections**)
+**Import and export** (the `⋮` menu next to **Collections**)
 
-- Import: Postman collection (v2.0, v2.1) ва environment, OpenAPI 3 ва
-  Swagger 2 (JSON ё YAML). Натиҷа collection-и нави YAML аст. Роҳи файлро
-  навиштан ҳам мумкин аст.
-- Import: Insomnia (v4 ва v5, бо environment-ҳо) ва WSDL 1.1 (ҳар operation-и
-  SOAP бо envelope-и намунавӣ; schema-ҳои файлҳои дигар хонда намешаванд).
-  Бо файлҳои намунавӣ санҷида шуданд, на бо export-и Insomnia-и ҳақиқӣ.
-- Export: Postman v2.1 ё OpenAPI 3 (YAML, JSON).
-- Маҳдудиятҳо: response examples ворид намешаванд; script-ҳои `pm.*` танҳо
-  барои даъватҳои маъмул табдил меёбанд (боқимонда номбар мешавад); қимати
-  secret-ҳои environment нусха намешавад; OpenAPI дар як роҳ ва метод танҳо як
-  request медорад.
+- Import: Postman collection (v2.0, v2.1) and environment, OpenAPI 3 and
+  Swagger 2 (JSON or YAML). The result is a new YAML collection. You can also
+  type the file path.
+- Import: Insomnia (v4 and v5, with environments) and WSDL 1.1 (each SOAP
+  operation with a sample envelope; schemas in other files are not read).
+  Tested with sample files, not with a real Insomnia export.
+- Export: Postman v2.1 or OpenAPI 3 (YAML, JSON).
+- Limitations: response examples are not imported; `pm.*` scripts are converted
+  only for common calls (the rest are listed); secret values
+  in environments are not copied; OpenAPI keeps only one request per
+  path and method.
 
-**Variable-ҳо**
+**Variables**
 
-- `{{name}}` дар URL ва body ранг мегирад (сурх: қимат надорад). Дар body hover
-  қиматро нишон медиҳад ва пас аз `{{` номҳо пешниҳод мешаванд.
-- Зери URL variable-ҳои бе қимат: клик кунед, то қиматро ба environment
-  нависед. Матни интихобшудаи response-ро ҳам ба variable гирифтан мумкин
+- `{{name}}` is colored in the URL and body (red: no value). In the body, hovering
+  shows the value, and names are suggested after `{{`.
+- Variables without a value are listed under the URL: click one to write its value to the
+  environment. You can also save selected response text to a variable
   (`⋯` → **Save selection as variable…**).
-- Global environment (барои ҳама collection-ҳо, дар папкаи танзимоти Brusso),
-  `extends` байни environment-ҳо, environment-и охирин нигоҳ дошта мешавад.
-- `{{$guid}}`, `{{$randomEmail}}` ва монанди онҳо; `{{?ном}}` пеш аз Send
-  қиматро мепурсад.
-- **Generate code** (`<>` дар паҳлӯи Send): cURL, JavaScript (fetch, axios),
-  Python, Go. Digest, NTLM, AWS v4, OAuth ва файлҳои бинарӣ дар код нестанд.
+- Global environment (for all collections, in Brusso's settings folder),
+  `extends` between environments, and the last environment is remembered.
+- `{{$guid}}`, `{{$randomEmail}}` and similar; `{{?name}}` asks for the value
+  before Send.
+- **Generate code** (`<>` next to Send): cURL, JavaScript (fetch, axios),
+  Python, Go. Digest, NTLM, AWS v4, OAuth and binary files are not included in the code.
 
-**Асбобҳо**
+**Tools**
 
-- **Ҷустуҷӯ** (`Ctrl+K`): request-ро аз рӯи ном, method, папка ё URL меёбад.
-- **History**: 200 request-и охирин. Танҳо URL-и навишташуда (бо `{{variables}}`)
-  нигоҳ дошта мешавад, на қиматҳо.
-- **Cookies**: дидан, илова ва нест кардан. Cookie-ҳои мӯҳлатдор дар
-  `cookies.json` (бе рамзгузорӣ, танҳо барои корбар хонда мешавад) мемонанд.
-- **Response examples**: ҷавобро дар файли request нигоҳ медорад, мисли Bruno.
-  `set-cookie` навишта намешавад; пеш аз commit худи body-ро санҷед.
+- **Search** (`Ctrl+K`): finds a request by name, method, folder or URL.
+- **History**: the last 200 requests. Only the URL as written (with `{{variables}}`)
+  is stored, not the values.
+- **Cookies**: view, add and delete. Cookies with an expiry date stay in
+  `cookies.json` (unencrypted, readable only by the user).
+- **Response examples**: saves the response in the request file, as in Bruno.
+  `set-cookie` is not written; check the body itself before you commit.
 
-Муқоиса бо Bruno қисм ба қисм: [docs/PARITY.md](docs/PARITY.md).
+Part-by-part comparison with Bruno: [docs/PARITY.md](docs/PARITY.md).
 
-**Ҷойи тугмаҳо** (мисли Bruno): Preferences, Theme, GitHub, Search ва Cookies
-дар status bar-и поён; History, Close all ва Save all дар `⋮`-и sidebar;
-Runner, Mock server, Proxy, Secret manager ва environment дар сатри collection.
-Theme аз аввал **System** аст ва ҳамроҳи light/dark-и компютер зинда иваз мешавад.
+**Where the buttons are** (as in Bruno): Preferences, Theme, GitHub, Search and Cookies
+are in the status bar at the bottom; History, Close all and Save all are in the sidebar's `⋮`;
+Runner, Mock server, Proxy, Secret manager and environment are in the collection row.
+Theme is **System** by default and changes live with the computer's light/dark setting.
 
-**Протоколҳо**
+**Protocols**
 
-- **SSE** (`text/event-stream`): ҷавоб ҳангоми омадан нишон дода мешавад,
-  **Stop** онро қатъ мекунад ва чизи гирифташуда мемонад.
-- **WebSocket** (New request → WebSocket): Connect, паёмҳои дар файл
-  нигоҳдошта, log-и паёмҳо, tab-и **Auth**. Proxy ва client certificate-и
-  collection ва танзимоти TLS мисли HTTP кор мекунанд. Паёми binary танҳо
-  гирифта мешавад (Bruno низ онро намефиристад).
-- **gRPC** (New request → gRPC): method-ҳо аз файли `.proto` (бе `protoc`)
-  ё аз server reflection (v1); unary ва ҳар се намуди stream; metadata;
-  тугмаи **Template**. `grpc://` бе TLS, `grpcs://` бо TLS. Tab-и **Auth**, proxy ва
-  client certificate кор мекунанд. Server-и санҷишӣ:
+- **SSE** (`text/event-stream`): the response is shown as it arrives;
+  **Stop** ends it and what was received stays.
+- **WebSocket** (New request → WebSocket): Connect, messages saved in the
+  file, a message log, an **Auth** tab. The collection's proxy and client certificate
+  and the TLS settings work as they do for HTTP. Binary messages can only be
+  received (Bruno does not send them either).
+- **gRPC** (New request → gRPC): methods from a `.proto` file (without `protoc`)
+  or from server reflection (v1); unary and all three kinds of stream; metadata;
+  a **Template** button. `grpc://` without TLS, `grpcs://` with TLS. The **Auth** tab, proxy and
+  client certificate work. Test server:
   `cargo run -p brusso-http --example grpc_server`.
-- **GraphQL schema** (Body → graphql → **Schema**): schema аз server бо
-  introspection хонда мешавад; field, argument ва union-ҳоро интихоб мекунед,
-  query ва variables сохта мешаванд (**Use this query** матни пештараро иваз
-  мекунад). Қимати variables холӣ ё намунавӣ аст, онро худатон пур кунед.
-  Баъди хонда шудани schema editor-и query field, argument, қимати enum,
-  variable ва type-ро пешниҳод мекунад (ҳангоми навиштан ё **Ctrl+Space**).
-  Ҳанӯз нест: ҷустуҷӯ дар schema, санҷиши хатоҳои query дар editor. Бо
-  server-и санҷишӣ санҷида шуд, на бо server-и GraphQL-и ҳақиқӣ.
+- **GraphQL schema** (Body → graphql → **Schema**): the schema is read from the server by
+  introspection; you choose fields, arguments and unions, and the
+  query and variables are built (**Use this query** replaces the previous
+  text). The variable values are empty or samples; fill them in yourself.
+  Once the schema is loaded, the query editor suggests fields, arguments, enum values,
+  variables and types (while typing or with **Ctrl+Space**).
+  Not available yet: searching the schema, checking the query for errors in the editor.
+  Tested with a test server, not with a real GraphQL server.
 
-**Барнома**
+**App**
 
-- Сарлавҳаи худӣ бо тугмаҳои тиреза (GNOME дар Wayland ба барнома чорчӯба
-  намедиҳад), sidebar-и **Collections**, tab-ҳо.
-- Request ва folder-ро бо муш кашида ба folder-и дигар ё ҷои дигар мегузоред;
-  тартиб (`seq`) дар файлҳо нигоҳ дошта мешавад.
-- **New request**: HTTP, GraphQL ё аз фармони `curl` (`-X`, `-H`, `-d`,
-  `--json`, `-F`, `-u`, `-b`, `-G`, `-I`). Файлҳои `@…` хонда намешаванд.
-  Option-ҳои дастгиринашуда (масалан `--proxy`, `--cert`) номбар мешаванд.
-- **Response**: Pretty, Raw ё Preview (расм ва HTML-и оддӣ, бе CSS ва
-  JavaScript), нусхабардорӣ, нигоҳ доштан ба файл.
-- **Prettify** барои body-и JSON; `{{var}}` вайрон намешавад.
-- Response дар паҳлӯ ё зери request; sidebar-ро пинҳон кардан мумкин.
-- Settings: санҷиши SSL/TLS, cookie, timeout, proxy, CA-и иловагӣ (PEM),
-  хомӯш кардани script, таваққуфи Runner.
-- Мавзӯи равшан/торик ва collection-ҳои охирин нигоҳ дошта мешаванд.
+- Its own title bar with window buttons (GNOME on Wayland does not give the app a
+  frame), a **Collections** sidebar, tabs.
+- Drag a request or folder with the mouse to another folder or another position;
+  the order (`seq`) is saved in the files.
+- **New request**: HTTP, GraphQL or from a `curl` command (`-X`, `-H`, `-d`,
+  `--json`, `-F`, `-u`, `-b`, `-G`, `-I`). `@…` files are not read.
+  Unsupported options (for example `--proxy`, `--cert`) are listed.
+- **Response**: Pretty, Raw or Preview (images and simple HTML, without CSS or
+  JavaScript), copy, save to file.
+- **Prettify** for JSON bodies; `{{var}}` is not broken.
+- Response beside or below the request; the sidebar can be hidden.
+- Settings: SSL/TLS verification, cookies, timeout, proxy, extra CA (PEM),
+  turning scripts off, Runner delay.
+- The light/dark theme and recent collections are remembered.
 
-| Shortcut | Кор |
+| Shortcut | Action |
 |---|---|
-| `Ctrl+Enter` | фиристодан |
-| `Ctrl+S`, `Ctrl+Shift+S` | нигоҳ доштан, ҳамаро |
-| `Ctrl+N` | request-и нав |
-| `Ctrl+W`, `Ctrl+Shift+W` | бастани tab, ҳамаро |
-| `Ctrl+Shift+T` | кушодани tab-и басташуда |
-| `Ctrl+1`…`Ctrl+9`, `Ctrl+Shift+[` / `]` | гузаштан байни tab-ҳо |
-| `Ctrl+F` | ҷустуҷӯ дар collection |
-| `Ctrl+E` | environment-ҳо |
-| `Ctrl+J` | response дар паҳлӯ ё поён |
+| `Ctrl+Enter` | send |
+| `Ctrl+S`, `Ctrl+Shift+S` | save, save all |
+| `Ctrl+N` | new request |
+| `Ctrl+W`, `Ctrl+Shift+W` | close tab, close all |
+| `Ctrl+Shift+T` | reopen closed tab |
+| `Ctrl+1`…`Ctrl+9`, `Ctrl+Shift+[` / `]` | switch between tabs |
+| `Ctrl+F` | search in the collection |
+| `Ctrl+E` | environments |
+| `Ctrl+J` | response beside or below |
 | `Ctrl+\` | sidebar |
 | `Alt+Shift+F` | Prettify |
 | `Ctrl+,` | Settings |
-| `Ctrl+K` | ҷустуҷӯи request дар ҳамаи collection-ҳои кушода |
-| `Ctrl +`, `Ctrl -`, `Ctrl 0` | калон, хурд, ҳаҷми оддӣ (80–160%) |
+| `Ctrl+K` | search for a request in all open collections |
+| `Ctrl +`, `Ctrl -`, `Ctrl 0` | larger, smaller, normal size (80–160%) |
 
 </details>
 
 <details>
-<summary><b>Proxy ва client certificate</b></summary>
+<summary><b>Proxy and client certificates</b></summary>
 
-Менюи сатри collection → **Proxy and certificates…**. Дар
-`bruno.json` ё `opencollection.yml` бо ҳамон шакли Bruno нигоҳ дошта мешавад.
+Collection row menu → **Proxy and certificates…**. Saved in
+`bruno.json` or `opencollection.yml` in the same form Bruno uses.
 
-- Proxy: танзимоти Brusso, proxy-и худӣ (HTTP, HTTPS ё SOCKS, бо login) ё бе
+- Proxy: Brusso's settings, a custom proxy (HTTP, HTTPS or SOCKS, with login) or no
   proxy.
-- Certificate барои domain (`*` мумкин): PEM (`.pem` + `.key`) ё PFX/P12, бо
-  passphrase. Танҳо ба HTTPS ва ба ҳамон host нишон дода мешавад (Bruno охири
-  номро намесанҷад).
-- Барои HTTP, WebSocket ва gRPC. Password ва passphrase
-  дар файл кушода меистанд: `{{variable}}` истифода баред.
-- Бо server-ҳои маҳаллӣ санҷида шуд, на бо proxy-и ҳақиқии ширкат.
+- Certificate for a domain (`*` allowed): PEM (`.pem` + `.key`) or PFX/P12, with a
+  passphrase. It is presented only over HTTPS and only to that same host (Bruno does not check
+  the end of the name).
+- For HTTP, WebSocket and gRPC. The password and passphrase
+  are stored in the file as plain text: use `{{variable}}`.
+- Tested with local servers, not with a real company proxy.
 
 </details>
 
 <details>
 <summary><b>Git</b></summary>
 
-Клики рост дар номи collection → **Git…**: файлҳои тағйирёфта ва diff, commit-и
-файлҳои интихобшуда, бекор кардани тағйироти файл, **Pull** (бо merge), **Push**, branch, **Merge** (ҳангоми conflict барои ҳар файл
-**Mine** ё **Theirs**, ё **Abort merge**). Clone: тугмаи `+` → **Clone
+Right-click the collection name → **Git…**: changed files and diff, commit of
+selected files, discarding a file's changes, **Pull** (with merge), **Push**, branches, **Merge** (on a conflict, for each file
+**Mine** or **Theirs**, or **Abort merge**). Clone: the `+` button → **Clone
 repository…**.
 
-- Барномаи `git`-и худи шуморо истифода мебарад. Password напурсида мешавад:
-  барои remote SSH key ё credential helper лозим аст.
-- `.env`, `.pem`, `.key`, `.p12` бо ранги сурх ва бе интихоб меоянд.
-- Ҳанӯз нест: ҳалли conflict сатр ба сатр.
-- Дар repository-и бегона эҳтиёт бошед: commit ва pull hook-ҳои онро иҷро
-  мекунанд (мисли `git` дар terminal).
-- Бо remote-и маҳаллӣ санҷида шуд, на бо GitHub.
+- It uses your own `git` program. It does not ask for a password:
+  the remote needs an SSH key or a credential helper.
+- `.env`, `.pem`, `.key`, `.p12` appear in red and unselected.
+- Not available yet: resolving conflicts line by line.
+- Be careful in someone else's repository: commit and pull run its
+  hooks (like `git` in a terminal).
+- Tested with a local remote, not with GitHub.
 
 </details>
 
 <details>
-<summary><b>Ҳуҷҷати HTML</b></summary>
+<summary><b>HTML docs</b></summary>
 
-Клики рост дар номи collection → **Generate docs…**, ё дар terminal:
+Right-click the collection name → **Generate docs…**, or in a terminal:
 
 ```bash
 brusso docs generate -o api.html --envs local
 ```
 
-- Як саҳифаи HTML бе JavaScript: папкаҳо, request-ҳо, `docs` (Markdown),
-  params, headers, body ва examples.
-- Қимати secret variable-ҳо навишта намешавад. Header ва variable-ҳои
-  token/password/key, ки дастӣ навишта шудаанд, `********` мешаванд.
-  Body ва examples ҳамон тавре ки ҳастанд мераванд: пеш аз паҳн кардан хонед.
-- Намуди саҳифа аз Bruno фарқ дорад; дар browser санҷида нашудааст.
+- A single HTML page without JavaScript: folders, requests, `docs` (Markdown),
+  params, headers, body and examples.
+- Secret variable values are not written. Headers and variables holding a
+  token/password/key that were typed by hand become `********`.
+  Body and examples go in as they are: read them before sharing.
+- The page looks different from Bruno's; it has not been tested in a browser.
 
 </details>
 
 <details>
 <summary><b>Mock server</b></summary>
 
-Клики рост дар номи collection → **Mock server…**, ё дар terminal:
+Right-click the collection name → **Mock server…**, or in a terminal:
 
 ```bash
 brusso mock . --port 4000 --delay 200
 ```
 
-- Аз **Response examples**-и request-ҳо ҷавоб медиҳад, ё аз файли OpenAPI /
-  Swagger (майдони **OpenAPI file**, ё `brusso mock --openapi api.yaml`).
-  Танҳо дар
-  `127.0.0.1`. CORS кушода аст (мисли Bruno).
-- Мувофиқат аз рӯи method ва path; `:id` ва `{{var}}` ба ҳар қимат мувофиқанд.
-- Агар чанд example бошад: аввал аз рӯи query, баъд ҷавоби муваффақ. Бо header-и
-  `x-mock-response-name` ё `x-mock-response-code` якеро интихоб кунед (ин
-  header-ҳо хоси Brusso мебошанд).
-- Log-и 500 request-и охирин; `404` рӯйхати route-ҳоро нишон медиҳад.
-- Ҳанӯз нест: rule-ҳо аз рӯи body/header, mock-и дастӣ (бе example).
+- It answers from the requests' **Response examples**, or from an OpenAPI /
+  Swagger file (the **OpenAPI file** field, or `brusso mock --openapi api.yaml`).
+  Only on
+  `127.0.0.1`. CORS is open (as in Bruno).
+- Matching is by method and path; `:id` and `{{var}}` match any value.
+- If there are several examples: first by query, then a successful response. Choose one with the
+  `x-mock-response-name` or `x-mock-response-code` header (these
+  headers are specific to Brusso).
+- A log of the last 500 requests; `404` shows the list of routes.
+- Not available yet: rules by body/header, manual mocks (without an example).
 
 </details>
 
 <details>
-<summary><b>App-ҳо</b></summary>
+<summary><b>Apps</b></summary>
 
-Саҳифаи HTML-и худатон болои як request ё болои тамоми collection, бо
-`window.bru.ctx`-и Bruno (`submitRequest`, `runRequest`, `listRequests`,
+Your own HTML page on top of one request or a whole collection, with
+Bruno's `window.bru.ctx` (`submitRequest`, `runRequest`, `listRequests`,
 variables, tests).
 
-- App-и collection: клики рост → **New app**. App-и request: клики рост дар
-  request → **App…**. Дар файл бо ҳамон шакли Bruno нигоҳ дошта мешавад.
-- Фарқ: Bruno онро дар дохили барнома нишон медиҳад, Brusso **дар browser**
-  (**Open in browser**). Server танҳо дар `127.0.0.1` аст ва калиди тасодуфӣ
-  дорад.
-- `bru.ctx.variables.resolved` secret-ҳоро намедиҳад (Bruno-ро насанҷидаам).
-- **App-и collection-и бегона метавонад request-ҳоро бо secret-ҳои шумо
-  фиристад ва ҷавобро ба берун барад.** Танҳо коди боэътимодро кушоед.
-- Бо DOM-и санҷишӣ (`jsdom`) санҷида шуд, дар browser-и ҳақиқӣ ва бо React не.
+- Collection app: right-click → **New app**. Request app: right-click the
+  request → **App…**. Saved in the file in the same form Bruno uses.
+- Difference: Bruno shows it inside the app, Brusso **in the browser**
+  (**Open in browser**). The server is only on `127.0.0.1` and has a random
+  key.
+- `bru.ctx.variables.resolved` does not give out secrets (not checked in Bruno).
+- **An app in someone else's collection can send requests with your
+  secrets and pass the response outside.** Open only code you trust.
+- Tested with a test DOM (`jsdom`), not in a real browser or with React.
 
 </details>
 
@@ -388,66 +388,66 @@ variables, tests).
 <summary><b>Secret manager</b></summary>
 
 HashiCorp Vault, AWS Secrets Manager, Azure Key Vault, Google Cloud Secret
-Manager, 1Password. Environment-ро интихоб
-кунед → менюи сатри collection → **Secret manager…**.
+Manager, 1Password. Select an environment
+→ collection row menu → **Secret manager…**.
 
-- Дар environment танҳо номҳо навишта мешаванд (`externalSecrets`-и Bruno).
-  Қиматҳо танҳо дар хотира мемонанд: `{{ном.калид}}`.
-- Калидҳо дар файли алоҳида (`KEY=value`), берун аз collection. Brusso танҳо
-  роҳи онро нигоҳ медорад. Дар terminal: `brusso run --env prod
+- Only names are written in the environment (Bruno's `externalSecrets`).
+  Values stay only in memory: `{{name.key}}`.
+- The keys go in a separate file (`KEY=value`), outside the collection. Brusso stores
+  only its path. In a terminal: `brusso run --env prod
   --secrets-env-file ~/prod-secrets.env`.
-  - Vault: `BRUNO_HASHICORP_VAULT_SERVER_URL`, `…_TOKEN`; ё
-    `…_APPROLE_ROLE_ID` ва `…_APPROLE_SECRET_ID`; ё LDAP.
+  - Vault: `BRUNO_HASHICORP_VAULT_SERVER_URL`, `…_TOKEN`; or
+    `…_APPROLE_ROLE_ID` and `…_APPROLE_SECRET_ID`; or LDAP.
   - AWS: `BRUNO_AWS_ACCESS_KEY_ID`, `BRUNO_AWS_SECRET_ACCESS_KEY`,
-    `BRUNO_AWS_REGION` (ё `AWS_PROFILE`).
-  - Azure: `BRUNO_AZURE_TENANT_ID`, `…_CLIENT_ID`, `…_CLIENT_SECRET`; ё
+    `BRUNO_AWS_REGION` (or `AWS_PROFILE`).
+  - Azure: `BRUNO_AZURE_TENANT_ID`, `…_CLIENT_ID`, `…_CLIENT_SECRET`; or
     `BRUNO_AZURE_AUTH_METHOD=cli` (`az login`).
   - Google Cloud: `BRUNO_GCP_SECRETS_MANAGER_CLIENT_EMAIL`,
-    `…_PRIVATE_KEY` (аз service account key). Қимати сатр project ID аст,
-    ҳамаи secret-ҳои он гирифта мешаванд: `{{ном.secret-id}}`.
-  - 1Password: `BRUNO_ONE_PASSWORD_SERVICE_ACCOUNT_TOKEN`. Қимати сатр
-    `op://vault/item/field` аст: `{{ном}}`. Барои ин 1Password CLI (`op`)
-    бояд насб бошад.
-- Ҳисоботҳои `brusso run` ин қиматҳоро мепӯшонанд.
-- **Эҳтиёт:** агар барои collection файли калидҳо интихоб шуда бошад, ҳар
-  secret-е, ки environment-и он ном мебарад (масалан баъди `git pull`),
-  гирифта мешавад ва script-ҳо онро дида метавонанд.
-- **Бо account-ҳои ҳақиқӣ санҷида нашудааст**, танҳо бо server-ҳои қалбакии
-  маҳаллӣ.
-- Vault Cloud (HCP Vault Secrets) нест: HashiCorp худи ин хизматро бастааст
-  (1 июли 2026). HCP Vault Dedicated ҳамчун Vault-и муқаррарӣ кор мекунад.
+    `…_PRIVATE_KEY` (from the service account key). The row's value is the project ID,
+    and all of its secrets are fetched: `{{name.secret-id}}`.
+  - 1Password: `BRUNO_ONE_PASSWORD_SERVICE_ACCOUNT_TOKEN`. The row's value
+    is `op://vault/item/field`: `{{name}}`. This needs the 1Password CLI (`op`)
+    to be installed.
+- `brusso run` reports mask these values.
+- **Caution:** if a keys file is selected for a collection, every
+  secret that its environment names (for example after a `git pull`)
+  is fetched, and scripts can see it.
+- **Not tested with real accounts**, only with fake local
+  servers.
+- Vault Cloud (HCP Vault Secrets) is not included: HashiCorp itself has shut this service down
+  (1 July 2026). HCP Vault Dedicated works as a regular Vault.
 
 </details>
 
 <details>
 <summary><b>AI assistant</b></summary>
 
-Дар tab-ҳои **Script**, **Tests** ё **Docs** → **Write with AI…**. Натиҷаро
-аввал мебинед, баъд **Replace** ё **Add below**; файл танҳо бо `Ctrl+S`
-нигоҳ дошта мешавад.
+In the **Script**, **Tests** or **Docs** tabs → **Write with AI…**. You see the result
+first, then choose **Replace** or **Add below**; the file is saved only with
+`Ctrl+S`.
 
-- Provider: Anthropic (SDK-и расмӣ), OpenAI ё ҳар server-и OpenAI-compatible
-  (масалан Ollama).
-- Калиди худи шумо: дар равзана (дар `~/.config/brusso/ai.json` **бе
-  рамзгузорӣ**, permission 0600), ё `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`.
-  Барои Anthropic sign-in-и `ant auth login` низ кор мекунад
+- Provider: Anthropic (official SDK), OpenAI or any OpenAI-compatible server
+  (for example Ollama).
+- Your own key: in the window (stored in `~/.config/brusso/ai.json` **without
+  encryption**, permission 0600), or `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`.
+  For Anthropic, signing in with `ant auth login` also works
   (`ant` CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart).
-- Фиристода мешавад: method, URL, номи header-ҳо, body, матни ҳозира ва (агар
-  ишора кунед) response-и охирин. Қимати header ва query, auth ва secret
-  variable-ҳо фиристода намешаванд. Агар token-ро дастӣ дар body ё URL path
-  навишта бошед, он меравад.
-- **Бо AI-и ҳақиқӣ санҷида нашудааст**, танҳо бо server-и қалбакӣ.
-- **Autocomplete** (мисли Bruno): дар Settings-и ҳамин равзана
-  **Suggest while typing…**-ро фаъол кунед (аввал хомӯш аст). Ҳангоми таваққуф
-  дар editor-и script ё tests матни хира пайдо мешавад, **Tab** қабул мекунад.
-  Модели пешфарз барои Anthropic `claude-haiku-5-5` аст. Ҳар дархост ба
-  ҳисоби калиди шумост. Хатоҳо намоиш дода намешаванд: калидро бо
-  **Generate** санҷед.
+- What is sent: method, URL, header names, body, the current text and (if
+  you tick it) the last response. Header and query values, auth and secret
+  variables are not sent. If you typed a token by hand in the body or URL path,
+  it is sent.
+- **Not tested with a real AI**, only with a fake server.
+- **Autocomplete** (as in Bruno): in the Settings of this same window, turn on
+  **Suggest while typing…** (off by default). When you pause
+  in the script or tests editor, dimmed text appears, and **Tab** accepts it.
+  The default model for Anthropic is `claude-haiku-5-5`. Each request is
+  charged to your key. Errors are not shown: check the key with
+  **Generate**.
 
 </details>
 
 <details>
-<summary><b><code>brusso run</code> (terminal ва CI)</b></summary>
+<summary><b><code>brusso run</code> (terminal and CI)</b></summary>
 
 ```bash
 cd my-collection
@@ -455,40 +455,40 @@ brusso run --env local --csv-file-path users.csv --reporter-junit report.xml
 brusso run users -r --bail --reporter-html report.html
 ```
 
-- Option-ҳо мисли `bru run`: `--env`, `--env-var`, `--global-env`, `-r`,
+- Options like `bru run`: `--env`, `--env-var`, `--global-env`, `-r`,
   `--csv-file-path`, `--json-file-path`, `--iteration-count`, `--delay`,
   `--bail`, `--tags`, `--exclude-tags`, `--tests-only`, `--insecure`, `--cacert`,
   `--disable-cookies`, `--noproxy`, `--env-file`, `--client-cert-config`,
   `-o`/`-f`, `--reporter-json/junit/html`,
-  `--reporter-skip-…`. Ҳама: `brusso run --help`.
-- Exit code: `0` ҳама гузашт, `1` request, assertion ё test афтод.
-- Дар script: `bru.runner.iterationData.get/has/unset`, `iterationIndex`,
-  `totalIterations`. Қимати data file аз дигар variable-ҳо боло аст.
-- Ҳисобот secret variable-ҳо, қиматҳои `.env` ва header-ҳои
-  `Authorization`/`Cookie`-ро бо `********` мепӯшонад (Bruno header-ҳоро
-  намепӯшонад). Body-и response метавонад token дошта бошад: пеш аз паҳн
-  кардан санҷед ё `--reporter-skip-body` диҳед.
-- Secret-ҳое, ки дар барнома нигоҳ дошта шудаанд, истифода мешаванд; дар CI
-  онҳоро бо `--env-var name=value` диҳед.
-- Дар CI бе вобастагиҳои графикӣ: `cargo build --release -p brusso-run`
+  `--reporter-skip-…`. All of them: `brusso run --help`.
+- Exit code: `0` everything passed, `1` a request, assertion or test failed.
+- In scripts: `bru.runner.iterationData.get/has/unset`, `iterationIndex`,
+  `totalIterations`. Data file values take priority over other variables.
+- The report masks secret variables, `.env` values and the
+  `Authorization`/`Cookie` headers with `********` (Bruno does not mask
+  headers). A response body may contain a token: check it before
+  sharing or pass `--reporter-skip-body`.
+- Secrets saved in the app are used; in CI,
+  pass them with `--env-var name=value`.
+- In CI without graphical dependencies: `cargo build --release -p brusso-run`
   (`target/release/brusso-cli run …`).
-- Формати ҳисоботҳо ба Bruno наздик аст, вале айнан як нест.
+- The report format is close to Bruno's, but not identical.
 
 </details>
 
 <details>
 <summary><b>Script, Assert, Tests</b></summary>
 
-- Объектҳо: `bru`, `req`, `res`, `test`, `expect`, `assert` (chai), `console`.
+- Objects: `bru`, `req`, `res`, `test`, `expect`, `assert` (chai), `console`.
 - `bru.sendRequest`, `bru.runRequest`, `bru.sleep`, `bru.setVar/setEnvVar/…`.
 - `require`: `chai`, `lodash`, `crypto-js`, `moment`, `uuid`, `nanoid`, `axios`
-  (shim-и оддӣ) ва файлҳои `.js`/`.json`-и дохили collection.
-- Script дар sandbox аст: ба файлҳои берун аз collection роҳ надорад. Аммо он
-  метавонад request фиристад, аз ин рӯ **script-и collection-и бегона
-  variable ва secret-ҳои шуморо ба берун фиристода метавонад**. Пеш аз Send онро
-  хонед ё дар Settings script-ро хомӯш кунед.
-- `bru.setEnvVar` танҳо то бастани барнома мемонад, ба файл навишта намешавад.
-- Нест: package-ҳои дигари npm, `jsonSchema`, `bru.visualize`, `res.jq`,
+  (a simple shim) and `.js`/`.json` files inside the collection.
+- Scripts run in a sandbox: they have no access to files outside the collection. But they
+  can send requests, so **a script in someone else's collection
+  can send your variables and secrets outside**. Before Send, read it
+  or turn scripts off in Settings.
+- `bru.setEnvVar` lasts only until the app is closed; it is not written to a file.
+- Not available: other npm packages, `jsonSchema`, `bru.visualize`, `res.jq`,
   `bru.cookies.jar()`, `req.onFail`.
 
 </details>
@@ -496,104 +496,104 @@ brusso run users -r --bail --reporter-html report.html
 <details>
 <summary><b>Form-data (<code>multipartForm</code>)</b></summary>
 
-Дар **Body** → **multipartForm**: майдонҳои **Text** ва **File**, checkbox барои
-фаъол/ғайрифаъол, Content-Type (холӣ бошад, барои файл аз рӯи васеъшавӣ муайян
-мешавад).
+In **Body** → **multipartForm**: **Text** and **File** fields, a checkbox to
+enable/disable, Content-Type (if empty, for a file it is determined from the
+extension).
 
-- **Browse…** файл интихоб мекунад. Дар Linux барои он `xdg-desktop-portal`
-  лозим аст; агар набошад, роҳи файлро дастӣ нависед.
-- Чанд файл дар як майдон бо `|` ҷудо мешавад (`a.png|b.png`).
-- Роҳи нисбӣ аз папкаи collection ҳисоб мешавад. Файли дохили collection ҳамчун
-  роҳи нисбӣ нигоҳ дошта мешавад.
-- Мисли Bruno, `{{var}}` дар қимат ва роҳи файл кор мекунад, дар номи майдон не.
-- Файлҳо ҳангоми фиристодан пурра ба RAM хонда мешаванд.
-- `.bru`-и collection-и бегона метавонад файли берун аз папкаро нишон диҳад.
-  Пеш аз **Send** роҳи файлҳоро бинед.
-
-</details>
-
-<details>
-<summary><b>Формати YAML (OpenCollection)</b></summary>
-
-- Бо файлҳое санҷида шудааст, ки китобхонаи худи Bruno
-  (`@usebruno/filestore` 0.15.0) навиштааст, ва файлҳои Brusso бо ҳамон
-  китобхона хонда мешаванд. Бо худи барномаи Bruno санҷида нашудааст.
-- Ҳангоми save танҳо қисми тағйирёфта аз нав навишта мешавад. `examples`,
-  `description` ва калидҳои номаълум мемонанд.
-- **Comment-ҳои `#` дар файли тағйирёфта гум мешаванд.**
-- Табдил додани collection-и `.bru` ба YAML дар Brusso ҳанӯз нест.
+- **Browse…** picks a file. On Linux this needs `xdg-desktop-portal`;
+  if it is missing, type the file path by hand.
+- Several files in one field are separated by `|` (`a.png|b.png`).
+- A relative path is resolved from the collection folder. A file inside the collection is saved
+  as a relative path.
+- As in Bruno, `{{var}}` works in the value and file path, but not in the field name.
+- Files are read fully into RAM when sending.
+- A `.bru` in someone else's collection can point to a file outside the folder.
+  Look at the file paths before **Send**.
 
 </details>
 
 <details>
-<summary><b>Нигоҳ доштан чӣ гуна кор мекунад</b></summary>
+<summary><b>YAML format (OpenCollection)</b></summary>
 
-- Дар `.bru` блокҳое, ки тағйир надодаед (аз ҷумла номаълумҳо), байт ба байт
-  мемонанд.
-- Блоки тағйирёфта аз нав навишта мешавад: сатрҳои холӣ ва фосилаҳои дохили
-  он ба шакли оддии Bruno меоянд.
-- Матни нав пеш аз навиштан аз нав parse карда мешавад. Агар он ба request-и
-  экран баробар набошад, файл даст намехӯрад ва хато нишон дода мешавад.
-- Навиштан atomic аст: аввал файли муваққатӣ, баъд rename. Permissions ва
-  symlink нигоҳ дошта мешаванд.
-- Агар барномаи дигар файлро тағйир дода ё нест карда бошад, Brusso навишта
-  намешавад, то шумо **Overwrite file** ё **Discard my edits and reload**-ро
-  интихоб кунед.
-- Файли read-only навишта намешавад.
+- Tested with files written by Bruno's own library
+  (`@usebruno/filestore` 0.15.0), and Brusso's files can be read by that same
+  library. Not tested with the Bruno app itself.
+- On save, only the changed part is rewritten. `examples`,
+  `description` and unknown keys stay.
+- **`#` comments in a changed file are lost.**
+- Converting a `.bru` collection to YAML is not available in Brusso yet.
 
 </details>
 
 <details>
-<summary><b>Фарқ аз Bruno</b></summary>
+<summary><b>How saving works</b></summary>
 
-- Redirect ба host-и дигар header-и `Authorization`-ро намебарад, агар
-  `forwardAuthorizationHeader: true` набошад (Bruno онро пешфарз мебарад).
-- `{{process.env.X}}` танҳо аз `.env`-и collection гирифта мешавад, на аз
-  муҳити система.
-- OAuth 2 authorization code/implicit: саҳифаи воридшавӣ дар browser-и система
-  кушода мешавад, ва callback URL бояд `http://localhost:PORT/...` бошад.
-- Secret variable-ҳо дар `~/.config/brusso/secrets.json` **бе рамзгузорӣ**
-  (permission 0600) нигоҳ дошта мешаванд.
-- Drag-and-drop дар sidebar танҳо дар дохили як collection кор мекунад.
-- Ранг, андоза, padding ва margin аз коди Bruno гирифта шудаанд, icon-ҳо
-  Tabler (ҳамон маҷмӯае, ки Bruno дорад): `THIRD_PARTY_NOTICES.md`. Лекин UI
-  бо GPUI сохта шудааст, на бо HTML, ва паҳлӯи Bruno-и кушода муқоиса
-  нашудааст, аз ин рӯ фарқҳои хурд мумкинанд.
-- Ҳарфи Bruno (Inter) дар дохили барнома аст, насб кардани он лозим нест.
+- In `.bru`, the blocks you did not change (including unknown ones) stay byte for
+  byte.
+- A changed block is rewritten: empty lines and spacing inside
+  it take Bruno's standard form.
+- The new text is parsed again before it is written. If it does not match the request on
+  screen, the file is left untouched and an error is shown.
+- Writing is atomic: first a temporary file, then a rename. Permissions and
+  symlinks are kept.
+- If another program has changed or deleted the file, Brusso does not write it
+  until you choose **Overwrite file** or **Discard my edits and
+  reload**.
+- A read-only file is not written.
 
 </details>
 
 <details>
-<summary><b>Ҳанӯз нест</b></summary>
+<summary><b>Differences from Bruno</b></summary>
 
-- Rule-ҳои mock; App дар дохили барнома.
-- Ҳангоми `kill` ё баромадан аз система пурсиши тағйироти нигоҳнадошта
-  намебарояд.
+- A redirect to another host does not carry the `Authorization` header unless
+  `forwardAuthorizationHeader: true` is set (Bruno carries it by default).
+- `{{process.env.X}}` is taken only from the collection's `.env`, not from the
+  system environment.
+- OAuth 2 authorization code/implicit: the sign-in page opens in the system
+  browser, and the callback URL must be `http://localhost:PORT/...`.
+- Secret variables are stored in `~/.config/brusso/secrets.json` **without encryption**
+  (permission 0600).
+- Drag-and-drop in the sidebar works only within one collection.
+- Colors, sizes, padding and margins are taken from Bruno's code, and the icons are
+  Tabler (the same set Bruno has): `THIRD_PARTY_NOTICES.md`. But the UI
+  is built with GPUI, not HTML, and has not been compared side by side with an open
+  Bruno, so small differences are possible.
+- Bruno's font (Inter) is built into the app; you do not need to install it.
 
 </details>
 
 <details>
-<summary><b>Дар бораи формати <code>.bru</code></b></summary>
+<summary><b>Not available yet</b></summary>
 
-Ҳуҷҷати расмии Bruno мегӯяд, ки `.bru` кӯҳна (deprecated) шудааст, дастгирӣ дар
-январи 2028 тамом мешавад ва collection-ҳои нав бо YAML (OpenCollection) сохта
-мешаванд. Brusso ҳардуро мехонад ва менависад.
+- Mock rules; Apps inside the app.
+- On `kill` or when logging out of the system, the prompt about unsaved changes
+  does not appear.
 
 </details>
 
-## Crate-ҳо
+<details>
+<summary><b>About the <code>.bru</code> format</b></summary>
 
-| Crate | Чӣ мекунад |
+Bruno's official documentation says that `.bru` is deprecated, support ends in
+January 2028, and new collections are created with YAML (OpenCollection).
+Brusso reads and writes both.
+
+</details>
+
+## Crates
+
+| Crate | What it does |
 |---|---|
-| `crates/brusso-bru` | Parser ва serializer-и `.bru`, навсозии файл бе талаф |
-| `crates/brusso-http` | `{{var}}`, body, auth, redirect, cookie, фиристодан (`reqwest`/`tokio`) |
-| `crates/brusso-script` | Script, test, assert ва vars дар QuickJS (`rquickjs`) |
-| `crates/brusso-run` | Collection, мерос аз collection/folder, иҷрои request, Runner, танзимот |
-| `crates/brusso-ui` | Барномаи desktop бо `gpui =0.3.0` ва `gpui-component =1.2.0` |
+| `crates/brusso-bru` | `.bru` parser and serializer, lossless file updates |
+| `crates/brusso-http` | `{{var}}`, body, auth, redirect, cookies, sending (`reqwest`/`tokio`) |
+| `crates/brusso-script` | Script, test, assert and vars in QuickJS (`rquickjs`) |
+| `crates/brusso-run` | Collection, inheritance from collection/folder, running requests, Runner, settings |
+| `crates/brusso-ui` | The desktop app with `gpui =0.3.0` and `gpui-component =1.2.0` |
 
-## Китобхонаҳои сеюм
+## Third-party libraries
 
-`crates/brusso-script/vendor/` нусхаи chai 4.5.0, lodash 4.17.21, crypto-js
-4.2.0 ва moment 2.30.1-ро дорад (ҳама MIT, матни license дар ҳамон папка).
+`crates/brusso-script/vendor/` contains copies of chai 4.5.0, lodash 4.17.21, crypto-js
+4.2.0 and moment 2.30.1 (all MIT, license texts in the same folder).
 
-Дигар қисмҳои бегона (Bruno, Inter, Tabler Icons): [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Other third-party parts (Bruno, Inter, Tabler Icons): [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
