@@ -603,12 +603,23 @@ impl Session {
     }
 }
 
+/// Windows would open a console window for a command line tool.
+fn quiet(command: tokio::process::Command) -> tokio::process::Command {
+    #[cfg(windows)]
+    let command = {
+        let mut command = command;
+        command.creation_flags(crate::NO_WINDOW);
+        command
+    };
+    command
+}
+
 /// One `op://vault/item/field`, read with the 1Password CLI.
 async fn op_read(program: &Path, token: &str, reference: &str) -> Result<Value, String> {
     if !reference.starts_with("op://") || reference.chars().any(char::is_control) {
         return Err(format!("`{reference}` is not an op:// reference"));
     }
-    let run = tokio::process::Command::new(program)
+    let run = quiet(tokio::process::Command::new(program))
         .args(["read", "--no-newline", reference])
         .env("OP_SERVICE_ACCOUNT_TOKEN", token)
         // Connect settings would be used instead of the token.
@@ -709,7 +720,8 @@ fn encoded(text: &str) -> String {
 
 /// The token of the account signed in to the Azure CLI.
 async fn az_token() -> Result<String, String> {
-    let run = tokio::process::Command::new(if cfg!(windows) { "az.cmd" } else { "az" })
+    let az = if cfg!(windows) { "az.cmd" } else { "az" };
+    let run = quiet(tokio::process::Command::new(az))
         .args([
             "account",
             "get-access-token",

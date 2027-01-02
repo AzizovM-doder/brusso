@@ -33,8 +33,8 @@ use std::path::PathBuf;
 
 use gpui::Styled as _;
 use gpui::{
-    px, size, AppContext as _, Bounds, KeyBinding, NoAction, OperatingSystem, WindowBounds,
-    WindowDecorations, WindowOptions,
+    px, size, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, NoAction, OperatingSystem,
+    OsAction, WindowBounds, WindowDecorations, WindowOptions,
 };
 use gpui_component::{Root, TitleBar};
 
@@ -60,8 +60,37 @@ gpui::actions!(
         ZoomIn,
         ZoomOut,
         ZoomReset,
+        MoveTabLeft,
+        MoveTabRight,
+        ImportCollection,
+        OpenInTerminal,
+        OpenCollection,
+        DeveloperTools,
+        FullScreen,
+        Minimize,
+        CloseWindow,
+        About,
+        Documentation,
+        Quit,
     ]
 );
+
+/// Where dialogs start: the user's own folder.
+pub(crate) fn home_folder() -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .iter()
+        .find_map(|name| std::env::var_os(name).filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
+/// A shortcut as this system writes it: Cmd for Ctrl on macOS.
+pub(crate) fn keys(text: &str) -> String {
+    if cfg!(target_os = "macos") {
+        text.replace("Ctrl", "Cmd")
+    } else {
+        text.to_string()
+    }
+}
 
 /// `Ctrl+1` to `Ctrl+9`.
 #[derive(Clone, PartialEq, gpui::Action)]
@@ -86,13 +115,28 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(key("mod-w"), CloseTab, APP),
         KeyBinding::new(key("mod-shift-w"), CloseAllTabs, APP),
         KeyBinding::new(key("mod-shift-t"), ReopenTab, APP),
-        KeyBinding::new("ctrl-pagedown", NextTab, APP),
-        KeyBinding::new("ctrl-pageup", PreviousTab, APP),
+        // Shift turns a bracket into a brace on most layouts.
+        KeyBinding::new(key("mod-shift-]"), NextTab, APP),
+        KeyBinding::new(key("mod-}"), NextTab, APP),
+        KeyBinding::new(key("mod-shift-["), PreviousTab, APP),
+        KeyBinding::new(key("mod-{"), PreviousTab, APP),
+        KeyBinding::new(key("mod-]"), MoveTabRight, APP),
+        KeyBinding::new(key("mod-["), MoveTabLeft, APP),
+        KeyBinding::new(key("mod-o"), ImportCollection, APP),
+        KeyBinding::new(key("mod-t"), OpenInTerminal, APP),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-q"
+            } else {
+                "ctrl-shift-q"
+            },
+            Quit,
+            APP,
+        ),
         KeyBinding::new(key("mod-n"), NewRequest, APP),
         KeyBinding::new(key("mod-\\"), ToggleSidebar, APP),
         KeyBinding::new(key("mod-j"), ToggleOrientation, APP),
         KeyBinding::new("alt-shift-f", Prettify, APP),
-        KeyBinding::new(key("mod-shift-f"), SearchSidebar, APP),
         KeyBinding::new(key("mod-f"), SearchSidebar, APP),
         KeyBinding::new(key("mod-e"), EditEnvironments, APP),
         KeyBinding::new(key("mod-,"), Preferences, APP),
@@ -115,7 +159,15 @@ fn shell_keys(app: &[KeyBinding]) -> Vec<KeyBinding> {
     } else {
         OperatingSystem::Linux
     };
+    // On macOS the app's keys are Cmd ones, which no shell takes.
     app.iter()
+        .filter(|binding| {
+            !cfg!(target_os = "macos")
+                || binding
+                    .keystrokes()
+                    .iter()
+                    .all(|key| !key.inner().modifiers.platform)
+        })
         .map(|binding| {
             let keys: Vec<String> = binding
                 .keystrokes()
@@ -126,6 +178,44 @@ fn shell_keys(app: &[KeyBinding]) -> Vec<KeyBinding> {
             KeyBinding::new(keys.join(" ").leak(), NoAction {}, Some("Terminal"))
         })
         .collect()
+}
+
+/// macOS keeps the app's menu in its own bar, as Bruno does.
+fn mac_menus() -> Vec<Menu> {
+    use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+    vec![
+        Menu::new("Brusso").items([
+            MenuItem::action("About Brusso", About),
+            MenuItem::separator(),
+            MenuItem::action("Preferences", Preferences),
+            MenuItem::separator(),
+            MenuItem::action("Quit", Quit),
+        ]),
+        Menu::new("Collection").items([MenuItem::action("Open Collection", OpenCollection)]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Developer Tools", DeveloperTools),
+            MenuItem::separator(),
+            MenuItem::action("Actual Size", ZoomReset),
+            MenuItem::action("Zoom In", ZoomIn),
+            MenuItem::action("Zoom Out", ZoomOut),
+            MenuItem::separator(),
+            MenuItem::action("Full Screen", FullScreen),
+        ]),
+        Menu::new("Window").items([
+            MenuItem::action("Minimize", Minimize),
+            MenuItem::action("Close", CloseWindow),
+        ]),
+        Menu::new("Help").items([MenuItem::action("Documentation", Documentation)]),
+    ]
 }
 
 /// Opens the main window and runs until it is closed.
@@ -141,6 +231,9 @@ pub fn run(collection: Option<PathBuf>) {
             cx.bind_keys(app_keys);
             cx.bind_keys(shell);
             cx.bind_keys(terminal::key_bindings());
+            if cfg!(target_os = "macos") {
+                cx.set_menus(mac_menus());
+            }
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

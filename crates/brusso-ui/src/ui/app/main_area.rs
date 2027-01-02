@@ -323,7 +323,7 @@ impl BrussoApp {
                     .child(
                         div().mb(r(4.)).ml(r(13.)).flex_shrink_0().child(
                             bruno::icon_button("new-tab", IconName::Plus)
-                                .tooltip("New request (Ctrl+N)")
+                                .tooltip(crate::ui::keys("New request (Ctrl+N)"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Some(root) = this.root() {
                                         this.new_request(root, window, cx);

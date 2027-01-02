@@ -34,3 +34,7 @@ pub mod yml;
 pub use brusso_script::{Log, TestResult};
 pub use exec::{prompt_names, Context, Outcome, Sent, State, Target, VariableInfo};
 pub use runner::{requests_in, run_all, Progress, RunItem, RunOptions};
+
+/// Windows' `CREATE_NO_WINDOW`.
+#[cfg(windows)]
+const NO_WINDOW: u32 = 0x0800_0000;

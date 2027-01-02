@@ -1,0 +1,106 @@
+# Builds and tests Brusso on macOS, Windows and Linux, and keeps a program for
+# macOS and Windows as a download of the run. The Linux packages are built by
+# packages.yml.
+name: Platforms
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - "crates/**"
+      - .github/workflows/platforms.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Without it the TLS library needs the NASM assembler on Windows.
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build and test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Test
+        run: |
+          cargo test --workspace --locked 2>&1 | tee test.log || {
+            report=$(grep -E -A12 '^error|panicked at|^failures:' test.log | head -50 |
+              sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error::$report"
+            exit 1
+          }
+      - name: Build
+        run: |
+          cargo build --release --locked -p brusso-ui 2>&1 | tee build.log || {
+            report=$(grep -E -A12 '^error' build.log | head -50 |
+              sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error::$report"
+            exit 1
+          }
+      - name: Make the macOS app
+        if: runner.os == 'macOS'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          app=dist/Brusso.app/Contents
+          mkdir -p "$app/MacOS"
+          cp target/release/brusso "$app/MacOS/brusso"
+          cat > "$app/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Brusso</string>
+            <key>CFBundleIdentifier</key><string>io.github.azizovm-doder.brusso</string>
+            <key>CFBundleExecutable</key><string>brusso</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$version</string>
+            <key>CFBundleVersion</key><string>$GITHUB_RUN_NUMBER</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          mkdir -p "$app/Resources"
+          cp THIRD_PARTY_NOTICES.md "$app/Resources/"
+          # An ad-hoc signature: Apple silicon runs nothing without one.
+          codesign --force --sign - dist/Brusso.app
+          ditto -c -k --keepParent dist/Brusso.app dist/Brusso-macos.zip
+          rm -rf dist/Brusso.app
+      - name: Pack the Windows program
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p dist
+          cp target/release/brusso.exe THIRD_PARTY_NOTICES.md dist/
+      - uses: actions/upload-artifact@v7
+        if: runner.os != 'Linux'
+        with:
+          name: brusso-${{ runner.os }}
+          path: dist/

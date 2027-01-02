@@ -109,9 +109,7 @@ pub fn open(root: PathBuf, window: &mut Window, cx: &mut App) {
     let Ok(collection) = Collection::open(&root) else {
         return;
     };
-    let folder = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.clone());
+    let folder = crate::ui::home_folder().unwrap_or_else(|| root.clone());
     let default = folder.join(docs::file_name(&collection.name));
     let path = cx.new(|cx| {
         let mut state = InputState::new(window, cx);

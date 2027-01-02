@@ -476,7 +476,7 @@ impl BrussoApp {
             .when(!self.collections.is_empty(), |header| {
                 header.child(
                     bruno::action_small("search-toggle", "search")
-                        .tooltip("Search requests (Ctrl+F)")
+                        .tooltip(crate::ui::keys("Search requests (Ctrl+F)"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
                         ),

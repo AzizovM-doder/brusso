@@ -2,10 +2,11 @@
 
 ## Bruno
 
-The colors and sizes of the Brusso window (`crates/brusso-ui`) are taken from
-Bruno's style sheets (https://github.com/usebruno/bruno, `packages/bruno-app`).
-Brusso is not made or endorsed by the Bruno project, and uses its own name and
-icon.
+Parts of Brusso are rewritten in Rust from Bruno's source code
+(https://github.com/usebruno/bruno): the structure, colors, sizes and behaviour
+of its window (`crates/brusso-ui`, after `packages/bruno-app`) and of how it
+reads and runs a collection. Brusso is not made or endorsed by the Bruno
+project, and uses its own name and icon.
 
 ```
 MIT License

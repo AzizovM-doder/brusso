@@ -1,8 +1,8 @@
 //! The window itself: title bar, the split with the sidebar, status bar.
 
 use gpui::{
-    div, prelude::FluentBuilder as _, Context, Decorations, IntoElement, ParentElement as _,
-    Render, Styled as _, Window,
+    div, prelude::FluentBuilder as _, Context, Decorations, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Window, WindowControlArea,
 };
 use gpui_component::{
     button::ButtonVariants as _,
@@ -18,6 +18,7 @@ use super::{request_close, BrussoApp};
 use crate::ui::{
     bruno,
     icons::icon,
+    keys,
     theme::{self, r},
 };
 
@@ -48,7 +49,7 @@ impl BrussoApp {
                     ))
                     .separator()
                     .item(
-                        bruno::plain_item("Quit", "Alt+F4")
+                        bruno::plain_item("Quit", "Ctrl+Shift+Q")
                             .on_click(move |_, window, cx| request_close(&quit, window, cx)),
                     )
                 })
@@ -95,16 +96,10 @@ impl BrussoApp {
                 })
                 .submenu("Help", window, cx, move |menu, _, _| {
                     let about = help.clone();
-                    menu.item(bruno::plain_item("About Brusso", "").on_click(
-                        move |_, window, cx| {
-                            about.update(cx, |this, cx| {
-                                this.message =
-                                    Some(concat!("Brusso ", env!("CARGO_PKG_VERSION")).into());
-                                let _ = window;
-                                cx.notify();
-                            })
-                        },
-                    ))
+                    menu.item(
+                        bruno::plain_item("About Brusso", "")
+                            .on_click(move |_, _, cx| about.update(cx, |this, cx| this.about(cx))),
+                    )
                     .item(bruno::plain_item("Documentation", "").on_click(|_, _, cx| {
                         cx.open_url("https://github.com/AzizovM-doder/brusso#readme")
                     }))
@@ -161,8 +156,10 @@ impl BrussoApp {
 
         let settings = &self.session.read(cx).settings;
         let (vertical, hidden) = (settings.vertical, settings.sidebar_hidden);
-        // GNOME on Wayland draws no frame: Brusso draws Bruno's three buttons.
-        let frameless = matches!(window.window_decorations(), Decorations::Client { .. });
+        // Windows, and GNOME on Wayland, draw no frame around Brusso, so it
+        // draws Bruno's three buttons.
+        let frameless = cfg!(target_os = "windows")
+            || matches!(window.window_decorations(), Decorations::Client { .. });
         let close = view.clone();
         let control = |id: &'static str, name: &'static str| {
             bruno::action(id, name)
@@ -182,7 +179,7 @@ impl BrussoApp {
                         "sidebar-open"
                     },
                 )
-                .tooltip("Show or hide the sidebar (Ctrl+\\)")
+                .tooltip(keys("Show or hide the sidebar (Ctrl+\\)"))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
             )
             .child(
@@ -206,28 +203,33 @@ impl BrussoApp {
                         "layout-rows"
                     },
                 )
-                .tooltip("Response beside or below (Ctrl+J)")
+                .tooltip(keys("Response beside or below (Ctrl+J)"))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_orientation(cx))),
             )
             .map(|row| {
                 if !frameless {
                     return row.pr(r(8.));
                 }
+                // Windows asks where each button is, and presses it itself.
+                let part = |area, button| div().window_control_area(area).occlude().child(button);
                 row.child(
                     h_flex()
                         .ml(r(6.))
-                        .child(
+                        .child(part(
+                            WindowControlArea::Min,
                             control("window-min", "minus")
                                 .on_click(|_, window, _| window.minimize_window()),
-                        )
-                        .child(
+                        ))
+                        .child(part(
+                            WindowControlArea::Max,
                             control("window-max", "square")
                                 .on_click(|_, window, _| window.zoom_window()),
-                        )
-                        .child(
+                        ))
+                        .child(part(
+                            WindowControlArea::Close,
                             control("window-shut", "x")
                                 .on_click(move |_, window, cx| request_close(&close, window, cx)),
-                        ),
+                        )),
                 )
             });
 
@@ -246,9 +248,16 @@ impl BrussoApp {
                     .text_color(theme::hex(colors.foreground))
                     .child("Brusso"),
             );
+        // The traffic lights of macOS sit at the left, and its menu is in the
+        // system's own bar.
+        let mac = cfg!(target_os = "macos");
         TitleBar::new()
             .h(r(37.))
-            .pl(r(8.))
+            .pl(if mac && !window.is_fullscreen() {
+                gpui::px(80.)
+            } else {
+                gpui::rems(0.5).to_pixels(window.rem_size())
+            })
             .window_controls(false)
             .relative()
             .bg(cx.theme().sidebar)
@@ -258,7 +267,7 @@ impl BrussoApp {
                 h_flex()
                     .gap(r(4.))
                     .items_center()
-                    .child(self.app_menu(cx))
+                    .when(!mac, |row| row.child(self.app_menu(cx)))
                     .child(home)
                     .child(switcher),
             )
@@ -291,7 +300,7 @@ impl BrussoApp {
             .gap(r(2.))
             .child(
                 bruno::action("preferences", "settings")
-                    .tooltip("Preferences (Ctrl+,)")
+                    .tooltip(keys("Preferences (Ctrl+,)"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
             )
             .child(theme_menu)

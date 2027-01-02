@@ -40,22 +40,31 @@ const SECTIONS: [(Section, &str, &str); 6] = [
     (Section::Support, "info-circle", "Support"),
 ];
 
-/// What the keys do. The same list is bound in `ui/mod.rs`.
-const KEYS: [(&str, &str); 14] = [
-    ("Send request", "Ctrl + Enter"),
+/// What the keys do, in Bruno's order. The same list is bound in `ui/mod.rs`.
+const KEYS: [(&str, &str); 23] = [
+    ("Close Tab", "Ctrl + W"),
+    ("Close All Tabs", "Ctrl + Shift + W"),
     ("Save", "Ctrl + S"),
-    ("Save all", "Ctrl + Shift + S"),
-    ("New request", "Ctrl + N"),
-    ("Close tab", "Ctrl + W"),
-    ("Close all tabs", "Ctrl + Shift + W"),
-    ("Reopen closed tab", "Ctrl + Shift + T"),
-    ("Next tab", "Ctrl + Tab"),
-    ("Search collections", "Ctrl + F"),
-    ("Search requests", "Ctrl + K"),
-    ("Edit environments", "Ctrl + E"),
-    ("Show or hide the sidebar", "Ctrl + \\"),
-    ("Response beside or below", "Ctrl + J"),
-    ("Zoom in, out, reset", "Ctrl + +, Ctrl + -, Ctrl + 0"),
+    ("Save All Tabs", "Ctrl + Shift + S"),
+    ("Reopen Last Closed Tab", "Ctrl + Shift + T"),
+    ("Switch to Tab at Position", "Ctrl + 1 - Ctrl + 8"),
+    ("Switch to Last Tab", "Ctrl + 9"),
+    ("Switch to Previous Tab", "Ctrl + Shift + ["),
+    ("Switch to Next Tab", "Ctrl + Shift + ]"),
+    ("Move Tab Left", "Ctrl + ["),
+    ("Move Tab Right", "Ctrl + ]"),
+    ("Search Sidebar", "Ctrl + F"),
+    ("Collapse Sidebar", "Ctrl + \\"),
+    ("Send Request", "Ctrl + Enter"),
+    ("Change Orientation", "Ctrl + J"),
+    ("Prettify", "Alt + Shift + F"),
+    ("Import Collection", "Ctrl + O"),
+    ("Edit Environment", "Ctrl + E"),
+    ("New Request", "Ctrl + N"),
+    ("Global Search", "Ctrl + K"),
+    ("Zoom In, Out, Reset", "Ctrl + =, Ctrl + -, Ctrl + 0"),
+    ("Open in Terminal", "Ctrl + T"),
+    ("Open Preferences", "Ctrl + ,"),
 ];
 
 /// Asks the window to apply the theme or the zoom again.
@@ -306,7 +315,7 @@ impl Preferences {
     fn keybindings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx.theme().is_dark());
         let border = theme::hex(colors.table_border);
-        let row = |action: &'static str, keys: &'static str| {
+        let row = |action: &'static str, keys: String| {
             h_flex()
                 .border_b_1()
                 .border_color(border)
@@ -327,11 +336,11 @@ impl Preferences {
             .border_b_0()
             .border_color(border)
             .child(
-                row("Action", "Keys")
+                row("Action", "Keys".to_string())
                     .bg(theme::hex(colors.sidebar))
                     .font_weight(FontWeight::MEDIUM),
             )
-            .children(KEYS.map(|(action, keys)| row(action, keys)))
+            .children(KEYS.map(|(action, keys)| row(action, crate::ui::keys(keys))))
     }
 
     fn support(&self, cx: &mut Context<Self>) -> impl IntoElement {

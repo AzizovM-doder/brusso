@@ -765,7 +765,7 @@ impl RequestPanel {
                 .primary()
                 .small()
                 .label(start)
-                .tooltip("Ctrl+Enter")
+                .tooltip(crate::ui::keys("Ctrl+Enter"))
                 .loading(grpc.is_some_and(|g| g.loading.is_some()))
                 .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx)))
         };
@@ -800,7 +800,7 @@ impl RequestPanel {
                         .small()
                         .icon(IconName::Save)
                         .text_color(if edited { accent } else { muted })
-                        .tooltip("Save (Ctrl+S)")
+                        .tooltip(crate::ui::keys("Save (Ctrl+S)"))
                         .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
                 )
                 .child(connect),
@@ -1063,7 +1063,7 @@ impl RequestPanel {
                                 .primary()
                                 .small()
                                 .label("Send message")
-                                .tooltip("Ctrl+Enter")
+                                .tooltip(crate::ui::keys("Ctrl+Enter"))
                                 .disabled(!open)
                                 .on_click(cx.listener(|this, _, _, cx| this.send_message(cx))),
                         ),

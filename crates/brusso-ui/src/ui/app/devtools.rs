@@ -201,8 +201,8 @@ impl BrussoApp {
                         bruno::action_small("terminal-new", "plus")
                             .tooltip("New Terminal Session")
                             .on_click(cx.listener(|this, _, window, cx| {
-                                let home = std::env::var_os("HOME")
-                                    .map_or_else(|| PathBuf::from("/"), PathBuf::from);
+                                let home =
+                                    crate::ui::home_folder().unwrap_or_else(|| PathBuf::from("/"));
                                 this.new_terminal(home, window, cx)
                             })),
                     ),

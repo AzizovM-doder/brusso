@@ -789,7 +789,7 @@ impl RequestPanel {
                         Button::new("save-settings")
                             .outline()
                             .xsmall()
-                            .label("Save (Ctrl+S)")
+                            .label(crate::ui::keys("Save (Ctrl+S)"))
                             .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
                     )
             })
@@ -1115,7 +1115,11 @@ impl RequestPanel {
             cx.notify();
         };
         if self.is_edited() {
-            return problem(self, "Save the request first (Ctrl+S).", cx);
+            return problem(
+                self,
+                &crate::ui::keys("Save the request first (Ctrl+S)."),
+                cx,
+            );
         }
         let Some(received) = self.received().and_then(|o| o.response.as_ref()) else {
             return;
@@ -1170,7 +1174,7 @@ impl RequestPanel {
 
     pub(super) fn show_examples(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_edited() {
-            self.response_message = Some("Save the request first (Ctrl+S).".to_string());
+            self.response_message = Some(crate::ui::keys("Save the request first (Ctrl+S)."));
             cx.notify();
             return;
         }
@@ -1401,9 +1405,7 @@ impl RequestPanel {
         };
         let body = response.body.clone();
         let extension = extension(response.header("content-type"));
-        let folder = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
+        let folder = crate::ui::home_folder().unwrap_or_default();
         let path = cx.prompt_for_new_path(&folder, Some(&format!("response.{extension}")));
         cx.spawn_in(window, async move |this, cx| {
             let message = match path.await {
@@ -1534,7 +1536,7 @@ impl RequestPanel {
             Button::new("send")
                 .primary()
                 .label("Send")
-                .tooltip("Send (Ctrl+Enter)")
+                .tooltip(crate::ui::keys("Send (Ctrl+Enter)"))
                 .disabled(self.doc.method().is_none())
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
         };
@@ -1585,7 +1587,7 @@ impl RequestPanel {
                             .child(
                                 bruno::icon_button("save", IconName::Save)
                                     .text_color(if edited { draft } else { icon })
-                                    .tooltip("Save (Ctrl+S)")
+                                    .tooltip(crate::ui::keys("Save (Ctrl+S)"))
                                     .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
                             ),
                     ),
@@ -2590,10 +2592,11 @@ fn response_placeholder(vertical: bool, dark: bool) -> impl IntoElement {
             .px(r(4.))
             .when(right, |this| this.items_end())
             .children(keys.map(|(label, key)| {
-                h_flex()
-                    .px(r(4.))
-                    .h(r(35.5))
-                    .child(if right { label } else { key })
+                h_flex().px(r(4.)).h(r(35.5)).child(if right {
+                    label.to_string()
+                } else {
+                    crate::ui::keys(key)
+                })
             }))
     };
     v_flex()

@@ -17,7 +17,8 @@ brusso-run.workspace = true
 lsp-types = "0.97"
 # Exact pins: GPUI's API changes between releases.
 gpui = "=0.3.0"
-gpui_platform = { version = "=0.3.0", features = ["x11", "wayland"] }
+# Without font-kit macOS draws no text at all.
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit"] }
 gpui-component = { version = "=1.2.0", features = [
     "tree-sitter",
     "tree-sitter-graphql",

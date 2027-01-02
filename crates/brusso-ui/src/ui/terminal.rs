@@ -33,11 +33,17 @@ actions!(brusso_terminal, [SendTab, SendBackTab, CopyText, PasteText]);
 /// The keys a terminal takes before the window does.
 pub fn key_bindings() -> Vec<KeyBinding> {
     const HERE: Option<&str> = Some("Terminal");
+    // Ctrl+C belongs to the shell, so only macOS can copy with its usual keys.
+    let (copy, paste) = if cfg!(target_os = "macos") {
+        ("cmd-c", "cmd-v")
+    } else {
+        ("ctrl-shift-c", "ctrl-shift-v")
+    };
     vec![
         KeyBinding::new("tab", SendTab, HERE),
         KeyBinding::new("shift-tab", SendBackTab, HERE),
-        KeyBinding::new("ctrl-shift-c", CopyText, HERE),
-        KeyBinding::new("ctrl-shift-v", PasteText, HERE),
+        KeyBinding::new(copy, CopyText, HERE),
+        KeyBinding::new(paste, PasteText, HERE),
     ]
 }
 
@@ -137,7 +143,12 @@ impl TerminalView {
             .iter()
             .all(|name| std::env::var_os(name).is_none_or(|v| v.is_empty()))
         {
-            env.insert("LANG".to_string(), "C.UTF-8".to_string());
+            let locale = if cfg!(target_os = "macos") {
+                "en_US.UTF-8"
+            } else {
+                "C.UTF-8"
+            };
+            env.insert("LANG".to_string(), locale.to_string());
         }
         let options = tty::Options {
             working_directory: Some(cwd.clone()),

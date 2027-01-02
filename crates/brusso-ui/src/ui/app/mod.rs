@@ -32,9 +32,11 @@ use super::{
     run_view::{Open, RunView},
     secret_manager,
     session::Session,
-    settings, theme, tools, CloseAllTabs, CloseTab, EditEnvironments, GlobalSearch, NewRequest,
-    NextTab, Preferences, Prettify, PreviousTab, ReopenTab, SaveAll, SaveRequest, SearchSidebar,
-    SelectTab, SendRequest, ToggleOrientation, ToggleSidebar, ZoomIn, ZoomOut, ZoomReset,
+    settings, theme, tools, About, CloseAllTabs, CloseTab, CloseWindow, DeveloperTools,
+    Documentation, EditEnvironments, FullScreen, GlobalSearch, ImportCollection, Minimize,
+    MoveTabLeft, MoveTabRight, NewRequest, NextTab, OpenCollection, OpenInTerminal, Preferences,
+    Prettify, PreviousTab, Quit, ReopenTab, SaveAll, SaveRequest, SearchSidebar, SelectTab,
+    SendRequest, ToggleOrientation, ToggleSidebar, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::collection::{self, Collection, Row, RowKind};
 use brusso_run::{config::ThemeChoice, discover, edit};
@@ -240,7 +242,46 @@ pub fn bind_actions(view: &Entity<BrussoApp>, window: AnyWindowHandle, cx: &mut 
     on_action::<GlobalSearch>(view, window, cx, |this, _, window, cx| {
         this.open_search(window, cx)
     });
+    on_action::<MoveTabLeft>(view, window, cx, |this, _, _, cx| this.move_tab(-1, cx));
+    on_action::<MoveTabRight>(view, window, cx, |this, _, _, cx| this.move_tab(1, cx));
+    on_action::<ImportCollection>(view, window, cx, |this, _, window, cx| {
+        this.import_file(window, cx)
+    });
+    on_action::<OpenInTerminal>(view, window, cx, |this, _, window, cx| {
+        if let Some(root) = this.root() {
+            this.open_terminal_at(root, window, cx);
+        }
+    });
+    on_action::<OpenCollection>(view, window, cx, |this, _, window, cx| {
+        this.pick_folder(window, cx)
+    });
+    on_action::<DeveloperTools>(view, window, cx, |this, _, _, cx| this.toggle_devtools(cx));
+    on_action::<FullScreen>(view, window, cx, |_, _, window, _| {
+        window.toggle_fullscreen()
+    });
+    on_action::<Minimize>(view, window, cx, |_, _, window, _| window.minimize_window());
+    on_action::<About>(view, window, cx, |this, _, _, cx| this.about(cx));
+    on_action::<Documentation>(view, window, cx, |_, _, _, cx| cx.open_url(DOCUMENTATION));
+    on_close::<Quit>(view, window, cx);
+    on_close::<CloseWindow>(view, window, cx);
 }
+
+/// Quitting asks about unsaved edits, as the window's close button does.
+fn on_close<A: gpui::Action>(view: &Entity<BrussoApp>, window: AnyWindowHandle, cx: &mut App) {
+    let view = view.downgrade();
+    cx.on_action(move |_: &A, cx| {
+        let view = view.clone();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                if let Some(view) = view.upgrade() {
+                    request_close(&view, window, cx);
+                }
+            });
+        });
+    });
+}
+
+const DOCUMENTATION: &str = "https://github.com/AzizovM-doder/brusso#readme";
 
 /// The close button of the title bar, which does not pass through the
 /// window's own close question.
@@ -1749,6 +1790,25 @@ impl BrussoApp {
                 })
             },
         );
+    }
+
+    /// Swaps the open tab with its neighbour.
+    fn move_tab(&mut self, by: isize, cx: &mut Context<Self>) {
+        let at = self
+            .active
+            .as_ref()
+            .and_then(|active| self.tabs.iter().position(|t| t == active));
+        if let Some(at) = at {
+            if let Some(to) = at.checked_add_signed(by).filter(|to| *to < self.tabs.len()) {
+                self.tabs.swap(at, to);
+                cx.notify();
+            }
+        }
+    }
+
+    fn about(&mut self, cx: &mut Context<Self>) {
+        self.message = Some(concat!("Brusso ", env!("CARGO_PKG_VERSION")).into());
+        cx.notify();
     }
 
     fn step_tab(&mut self, by: usize, cx: &mut Context<Self>) {

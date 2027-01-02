@@ -121,9 +121,7 @@ impl RunView {
             "xml" => report::junit(&self.results, &self.root, &self.masking),
             _ => report::html(&self.results, &self.root, &self.masking),
         };
-        let folder = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
+        let folder = crate::ui::home_folder().unwrap_or_default();
         let path = cx.prompt_for_new_path(&folder, Some(&format!("report.{extension}")));
         cx.spawn(async move |this, cx| {
             let note = match path.await {

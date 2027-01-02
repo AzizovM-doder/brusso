@@ -35,9 +35,7 @@ pub enum Done {
 type Finished = Rc<dyn Fn(Done, &mut Window, &mut App)>;
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+    crate::ui::home_folder().unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// What was typed, with `~` for the home folder.

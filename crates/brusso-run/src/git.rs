@@ -88,6 +88,8 @@ fn command(folder: &Path) -> Command {
     if std::env::var_os("GIT_SSH_COMMAND").is_none() {
         command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
     }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, crate::NO_WINDOW);
     command
 }
 
