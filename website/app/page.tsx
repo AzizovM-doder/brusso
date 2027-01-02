@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Brand, type BrandName } from "@/components/Brand";
 import { Code } from "@/components/Code";
 import { REPO } from "@/lib/site";
 
@@ -27,6 +28,14 @@ function Feature({ kicker, title, points, children }: { kicker: string; title: s
     </div>
   );
 }
+
+const platforms: [BrandName, string][] = [
+  ["fedora", "Fedora"],
+  ["debian", "Debian"],
+  ["ubuntu", "Ubuntu"],
+  ["apple", "macOS (soon)"],
+  ["windows", "Windows (soon)"],
+];
 
 const more = [
   ["Protocols", "HTTP, GraphQL, gRPC (unary and streaming), WebSocket and server-sent events."],
@@ -76,7 +85,14 @@ export default function Home() {
             Read the docs
           </Link>
         </div>
-        <p className="mt-3 text-sm text-muted">macOS and Windows downloads are coming soon.</p>
+        <ul className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm">
+          {platforms.map(([logo, label]) => (
+            <li key={label} className="flex items-center gap-2">
+              <Brand name={logo} size={24} />
+              {label}
+            </li>
+          ))}
+        </ul>
         <div className="mt-12">
           <Shot src="/screens/request-light.png" dark="/screens/request-dark.png" alt="Brusso showing a GET request and its JSON response" />
         </div>
@@ -84,10 +100,10 @@ export default function Home() {
 
       <section className="border-y border-line bg-card">
         <ul className="mx-auto grid max-w-6xl gap-4 px-5 py-6 text-center font-mono text-sm sm:grid-cols-4">
-          <li>Rust + GPUI</li>
-          <li>.bru and YAML</li>
-          <li>Git built in</li>
-          <li>dnf and apt packages</li>
+          <li className="flex items-center justify-center gap-2"><Brand name="rust" />Rust + GPUI</li>
+          <li className="flex items-center justify-center gap-2">.bru and YAML</li>
+          <li className="flex items-center justify-center gap-2"><Brand name="git" />Git built in</li>
+          <li className="flex items-center justify-center gap-2"><Brand name="linux" />dnf and apt packages</li>
         </ul>
       </section>
 
@@ -172,7 +188,10 @@ export default function Home() {
         <h2 className="text-3xl font-bold">Try it on your own collection</h2>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link href="/download" className="rounded-lg bg-accent px-6 py-3 font-medium text-on-accent">Download</Link>
-          <a href={REPO} className="rounded-lg border border-line px-6 py-3 font-medium hover:bg-card">View the source</a>
+          <a href={REPO} className="flex items-center gap-2 rounded-lg border border-line px-6 py-3 font-medium hover:bg-card">
+            <Brand name="github" />
+            View the source
+          </a>
         </div>
       </section>
     </>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Brand } from "@/components/Brand";
 import { REPO } from "@/lib/site";
 
 export function Nav() {
@@ -11,7 +12,10 @@ export function Nav() {
         </Link>
         <Link href="/#features" className="hidden hover:text-accent sm:block">Features</Link>
         <Link href="/docs" className="hover:text-accent">Docs</Link>
-        <a href={REPO} className="hover:text-accent">GitHub</a>
+        <a href={REPO} className="flex items-center gap-1.5 hover:text-accent">
+          <Brand name="github" size={18} />
+          GitHub
+        </a>
         <Link href="/download" className="rounded-md bg-accent px-3 py-1.5 font-medium text-on-accent">
           Download
         </Link>
@@ -48,7 +52,8 @@ export function Footer() {
       </div>
       <p className="mx-auto max-w-6xl px-5 pb-10 text-xs text-muted">
         Brusso is an independent project. It is not affiliated with or endorsed by the Bruno project. Parts of it
-        are rewritten in Rust from Bruno&apos;s MIT-licensed source.
+        are rewritten in Rust from Bruno&apos;s MIT-licensed source. Logos are trademarks of their owners and only show
+        what Brusso runs on and uses. Tux by Larry Ewing, made with The GIMP. Git logo by Jason Long (CC BY 3.0).
       </p>
     </footer>
   );
