@@ -1,79 +1,80 @@
-# Brusso ↔ Bruno: рӯйхати ҳар қисм
+# Brusso ↔ Bruno: part-by-part list
 
-Усул (мисли [RSCode](https://github.com/rokartur/rscode)): ҳар қисми Bruno дар ин
-рӯйхат аст ва танҳо баъди муқоисаи пиксел ба пиксел **1:1** ҳисоб мешавад.
-Манбаи муқоиса: `usebruno/bruno`, commit `3019c0b`.
+Method (as in [RSCode](https://github.com/rokartur/rscode)): every part of Bruno
+is on this list, and a part counts as **1:1** only after a pixel-by-pixel
+comparison.
+Compared against: `usebruno/bruno`, commit `3019c0b`.
 
-Ҳолатҳо:
+States:
 
-- **Код**: аз рӯи коди Bruno сохта ва бо он санҷида шуд, вале пиксел не.
-- **Қисман**: ҳаст, вале бо коди Bruno пурра муқоиса нашудааст ё фарқ дорад.
-- **Нест**: ҳанӯз сохта нашудааст.
-- **1:1**: муқоисаи пиксел гузашт.
+- **Code**: built from Bruno's code and checked against it, but not by pixel.
+- **Partial**: exists, but has not been fully compared with Bruno's code, or differs.
+- **Missing**: not built yet.
+- **1:1**: passed the pixel comparison.
 
-Ҳоло ягон қисм **1:1** нест: муқоисаи пиксел бо Bruno-и ҳақиқӣ ҳанӯз оғоз
-нашудааст. Ҳатто баъди он канори ҳарфҳо (anti-aliasing) метавонад фарқ кунад,
-чунки Bruno бо Chromium ва Brusso бо GPUI мекашад.
+No part is **1:1** yet: the pixel comparison with the real Bruno has not started.
+Even after it, the edges of letters (anti-aliasing) may differ, because Bruno
+draws with Chromium and Brusso with GPUI.
 
-## Чаҳорчӯба (shell)
+## Shell
 
-| Қисми Bruno | Ҳолат | Чӣ фарқ дорад |
+| Bruno part | State | What differs |
 | --- | --- | --- |
-| AppTitleBar | Код | |
-| StatusBar | Код | Notifications нест |
-| Devtools: Console, Network | Код | Performance ва Terminal нест |
-| Theme: Light, Dark, System | Код | variant-ҳои theme (catppuccin, pastel ва ғ.) нест |
-| Sidebar: header, дарахт, menu | Код | Sort, Open in Terminal, Info, Ignore нест |
-| Sidebar: API Specs, Mock Servers | Нест | |
-| WorkspaceSidebar, ManageWorkspace, WorkspaceHome | Нест | |
-| StartPage | Код | матн ва logo аз они Brusso |
-| WelcomeModal, Toast, Notifications | Нест | паём дар status bar меояд |
+| AppTitleBar | Code | |
+| StatusBar | Code | No Notifications |
+| Devtools: Console, Network | Code | No Performance or Terminal |
+| Theme: Light, Dark, System | Code | No theme variants (catppuccin, pastel, etc.) |
+| Sidebar: header, tree, menu | Code | No Sort, Open in Terminal, Info or Ignore |
+| Sidebar: API Specs, Mock Servers | Missing | |
+| WorkspaceSidebar, ManageWorkspace, WorkspaceHome | Missing | |
+| StartPage | Code | Text and logo are Brusso's |
+| WelcomeModal, Toast, Notifications | Missing | Messages appear in the status bar |
 
-## Tab-ҳо ва request
+## Tabs and request
 
-| Қисми Bruno | Ҳолат | Чӣ фарқ дорад |
+| Bruno part | State | What differs |
 | --- | --- | --- |
-| RequestTabs | Қисман | menu-и клики рост нест |
-| CollectionHeader | Код | Variables sidebar, JS sandbox, AI sidebar нест |
-| EnvironmentSelector | Код | ранги environment нест |
-| QueryUrl, SendButton | Қисман | paste-и cURL дар URL санҷида нашуд |
-| ResponsiveTabs (tab-ҳои pane) | Код | |
-| QueryParams, RequestHeaders, Vars (EditableTable) | Қисман | BulkEditor, ҷойивазкунии сатр, DataType нест |
-| RequestBody, FormUrlEncoded, Multipart, File | Қисман | |
-| Auth (ҳама намуд) | Қисман | EdgeGrid, OAuth1 санҷида нашуд |
-| Script, Tests, Assertions, Docs | Қисман | |
-| Settings-и request | Қисман | |
-| GraphQL, gRPC, WebSocket | Қисман | QueryBuilder, GrpcurlModal санҷида нашуд |
+| RequestTabs | Partial | No right-click menu |
+| CollectionHeader | Code | No Variables sidebar, JS sandbox or AI sidebar |
+| EnvironmentSelector | Code | No environment colors |
+| QueryUrl, SendButton | Partial | Pasting cURL into the URL is untested |
+| ResponsiveTabs (pane tabs) | Code | |
+| QueryParams, RequestHeaders, Vars (EditableTable) | Partial | No BulkEditor, row reordering or DataType |
+| RequestBody, FormUrlEncoded, Multipart, File | Partial | |
+| Auth (all types) | Partial | EdgeGrid and OAuth1 untested |
+| Script, Tests, Assertions, Docs | Partial | |
+| Request Settings | Partial | |
+| GraphQL, gRPC, WebSocket | Partial | QueryBuilder and GrpcurlModal untested |
 
 ## Response
 
-| Қисми Bruno | Ҳолат | Чӣ фарқ дорад |
+| Bruno part | State | What differs |
 | --- | --- | --- |
-| Placeholder | Код | |
-| StatusCode, ResponseTime, ResponseSize | Код | |
-| ResponseHeaders | Код | |
-| QueryResult (JSON, Raw, Preview) | Қисман | filter, XML/hex view нест |
-| ResponsePaneActions | Қисман | танҳо menu, icon-ҳои паҳлӯӣ нест |
-| Timeline, TestResults | Қисман | намуди матни оддӣ |
-| ResponseExample | Қисман | дар sidebar намоён нест |
-| LargeResponseWarning, NetworkError, ResponseErrorsCard | Қисман | |
+| Placeholder | Code | |
+| StatusCode, ResponseTime, ResponseSize | Code | |
+| ResponseHeaders | Code | |
+| QueryResult (JSON, Raw, Preview) | Partial | No filter or XML/hex view |
+| ResponsePaneActions | Partial | Menu only, no side icons |
+| Timeline, TestResults | Partial | Plain text look |
+| ResponseExample | Partial | Not shown in the sidebar |
+| LargeResponseWarning, NetworkError, ResponseErrorsCard | Partial | |
 
-## Экранҳо ва dialog-ҳо
+## Screens and dialogs
 
-| Қисми Bruno | Ҳолат | Чӣ фарқ дорад |
+| Bruno part | State | What differs |
 | --- | --- | --- |
-| Modal (асос) | Код | animation нест |
-| Preferences | Код | AI, Cache, Beta, Client Certificates нест |
-| CollectionSettings, FolderSettings | Қисман | Overview, Presets, Protobuf дар як саҳифа нестанд |
-| Environments (editor) | Қисман | .env file editor нест |
-| RunnerResults | Қисман | |
-| Cookies | Қисман | |
-| GlobalSearchModal | Қисман | |
-| NewRequest, NewFolder, NewCollection | Қисман | |
-| Import, Export (ShareCollection) | Қисман | |
-| GenerateDocumentation, CodeSnippet (Generate code) | Қисман | |
-| Git | Қисман | Bruno-и OSS ин UI-ро надорад |
-| MockServer, OpenAPISync, ApiSpec | Қисман | танҳо mock server |
-| AiChatSidebar, AIAssist | Қисман | танҳо ёрдамчии script ва autocomplete |
-| VariablesSidebar | Нест | |
-| ChangelogTab, MigrationModal, YmlMigration | Нест | |
+| Modal (base) | Code | No animation |
+| Preferences | Code | No AI, Cache, Beta or Client Certificates |
+| CollectionSettings, FolderSettings | Partial | Overview, Presets and Protobuf are not on the same page |
+| Environments (editor) | Partial | No .env file editor |
+| RunnerResults | Partial | |
+| Cookies | Partial | |
+| GlobalSearchModal | Partial | |
+| NewRequest, NewFolder, NewCollection | Partial | |
+| Import, Export (ShareCollection) | Partial | |
+| GenerateDocumentation, CodeSnippet (Generate code) | Partial | |
+| Git | Partial | Bruno's open-source version does not have this UI |
+| MockServer, OpenAPISync, ApiSpec | Partial | Mock server only |
+| AiChatSidebar, AIAssist | Partial | Script helper and autocomplete only |
+| VariablesSidebar | Missing | |
+| ChangelogTab, MigrationModal, YmlMigration | Missing | |
