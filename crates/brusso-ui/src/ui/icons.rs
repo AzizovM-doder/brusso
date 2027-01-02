@@ -46,6 +46,10 @@ macro_rules! tabler {
 }
 
 tabler![
+    "binary-tree",
+    "hexagons",
+    "file-text",
+    "brand-javascript",
     "app-window",
     "menu-2",
     "help",

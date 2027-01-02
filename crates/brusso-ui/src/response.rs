@@ -175,3 +175,286 @@ pub fn pretty_template(text: &str) -> Option<String> {
     }
     Some(pretty)
 }
+/// The ways Bruno's response pane can write a body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Json,
+    Html,
+    Xml,
+    JavaScript,
+    Raw,
+    Hex,
+    Base64,
+}
+
+impl Format {
+    /// Bruno's menu: the structured ones, then after a line the raw ones.
+    pub const STRUCTURED: [Format; 4] =
+        [Format::Json, Format::Html, Format::Xml, Format::JavaScript];
+    pub const PLAIN: [Format; 3] = [Format::Raw, Format::Hex, Format::Base64];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Format::Json => "JSON",
+            Format::Html => "HTML",
+            Format::Xml => "XML",
+            Format::JavaScript => "JavaScript",
+            Format::Raw => "Raw",
+            Format::Hex => "Hex",
+            Format::Base64 => "Base64",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Format::Json => "braces",
+            Format::Html => "code",
+            Format::Xml => "file-code",
+            Format::JavaScript => "brand-javascript",
+            Format::Raw => "file-text",
+            Format::Hex => "hexagons",
+            Format::Base64 => "binary-tree",
+        }
+    }
+
+    /// What Bruno shows first for a content type, and whether as a preview.
+    pub fn of(content_type: Option<&str>) -> (Format, bool) {
+        let mime = content_type
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let (kind, sub) = mime.split_once('/').unwrap_or((&mime, ""));
+        let is = |name: &str| sub == name || sub.ends_with(&format!("+{name}"));
+        match kind {
+            "text" if sub == "html" => (Format::Html, true),
+            "application" | "text" if is("json") => (Format::Json, false),
+            "application" | "text" if is("xml") => (Format::Xml, false),
+            "application" | "text" if sub == "javascript" => (Format::JavaScript, false),
+            "image" | "audio" | "video" => (Format::Base64, true),
+            "application" if sub == "pdf" => (Format::Base64, true),
+            _ => (Format::Raw, false),
+        }
+    }
+}
+
+/// The body written as `format`, cut off when it is very large.
+pub fn display_as(format: Format, body: &[u8]) -> DisplayBody {
+    let cut = body.len().min(MAX_DISPLAY);
+    // A dump is several times the size of what it shows.
+    let cut = match format {
+        Format::Hex => cut.min(MAX_DISPLAY / 5),
+        Format::Base64 => cut.min(MAX_DISPLAY / 4 * 3),
+        _ => cut,
+    };
+    let language = match format {
+        Format::Json => "json",
+        Format::Xml => "xml",
+        Format::Html => "html",
+        Format::JavaScript => "javascript",
+        Format::Raw | Format::Hex | Format::Base64 => "text",
+    };
+    let text = write_as(format, &body[..cut]);
+    DisplayBody {
+        text,
+        language,
+        note: (cut < body.len()).then(|| {
+            format!(
+                "Showing the first {} of {}",
+                format_size(cut),
+                format_size(body.len())
+            )
+        }),
+    }
+}
+
+/// The whole body written as `format`.
+pub fn write_as(format: Format, body: &[u8]) -> String {
+    let text = || String::from_utf8_lossy(body).into_owned();
+    match format {
+        Format::Json => {
+            let text = text();
+            pretty_json(&text).unwrap_or(text)
+        }
+        Format::Xml => pretty_xml(&text()),
+        Format::Html | Format::JavaScript | Format::Raw => text(),
+        Format::Hex => hex_view(body),
+        Format::Base64 => base64(body),
+    }
+}
+
+/// Bruno's dump: the address, sixteen bytes, and the letters among them.
+fn hex_view(body: &[u8]) -> String {
+    let mut out = String::new();
+    for (row, bytes) in body.chunks(16).enumerate() {
+        let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
+        let letters: String = bytes
+            .iter()
+            .map(|&b| {
+                if (32..=126).contains(&b) {
+                    b as char
+                } else {
+                    '.'
+                }
+            })
+            .collect();
+        out.push_str(&format!(
+            "{:08x}: {:<48} {letters}\n",
+            row * 16,
+            hex.join(" ")
+        ));
+    }
+    out
+}
+
+fn base64(body: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(body.len().div_ceil(3) * 4);
+    for chunk in body.chunks(3) {
+        let n = (0..3).fold(0u32, |n, i| n << 8 | u32::from(*chunk.get(i).unwrap_or(&0)));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * i)) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// One tag or run of text of an XML document.
+enum Piece<'a> {
+    Open(&'a str),
+    Close(&'a str),
+    /// A comment, a declaration, CDATA or a tag that closes itself.
+    Alone(&'a str),
+    Text(&'a str),
+}
+
+fn pieces(mut text: &str) -> Vec<Piece<'_>> {
+    let mut out = Vec::new();
+    while !text.is_empty() {
+        let end = if text.starts_with("<!--") {
+            text.find("-->").map(|i| i + 3)
+        } else if text.starts_with("<![CDATA[") {
+            text.find("]]>").map(|i| i + 3)
+        } else if text.starts_with('<') {
+            // A `>` inside quotes is part of an attribute.
+            let mut quote = None;
+            text.char_indices()
+                .find(|&(_, c)| match quote {
+                    Some(q) => {
+                        if c == q {
+                            quote = None;
+                        }
+                        false
+                    }
+                    None => {
+                        if c == '"' || c == '\'' {
+                            quote = Some(c);
+                        }
+                        c == '>'
+                    }
+                })
+                .map(|(i, _)| i + 1)
+        } else {
+            text.find('<')
+        };
+        let (piece, rest) = text.split_at(end.unwrap_or(text.len()));
+        text = rest;
+        if !piece.starts_with('<') {
+            if !piece.trim().is_empty() {
+                out.push(Piece::Text(piece.trim()));
+            }
+        } else if piece.starts_with("</") {
+            out.push(Piece::Close(piece));
+        } else if piece.starts_with("<!") || piece.starts_with("<?") || piece.ends_with("/>") {
+            out.push(Piece::Alone(piece));
+        } else {
+            out.push(Piece::Open(piece));
+        }
+    }
+    out
+}
+
+/// Indents XML by four spaces; an element with only text stays on one line.
+fn pretty_xml(text: &str) -> String {
+    let pieces = pieces(text);
+    let mut lines: Vec<String> = Vec::new();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < pieces.len() {
+        let indent = "    ".repeat(depth.min(64));
+        match (&pieces[i], pieces.get(i + 1), pieces.get(i + 2)) {
+            (Piece::Open(open), Some(Piece::Text(inner)), Some(Piece::Close(close))) => {
+                lines.push(format!("{indent}{open}{inner}{close}"));
+                i += 2;
+            }
+            (Piece::Open(open), Some(Piece::Close(close)), _) => {
+                lines.push(format!("{indent}{open}{close}"));
+                i += 1;
+            }
+            (Piece::Open(open), ..) => {
+                lines.push(format!("{indent}{open}"));
+                depth += 1;
+            }
+            (Piece::Close(close), ..) => {
+                depth = depth.saturating_sub(1);
+                lines.push(format!("{}{close}", "    ".repeat(depth.min(64))));
+            }
+            (Piece::Alone(piece) | Piece::Text(piece), ..) => {
+                lines.push(format!("{indent}{piece}"));
+            }
+        }
+        i += 1;
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::{display_as, Format};
+
+    fn shown(format: Format, body: &str) -> String {
+        display_as(format, body.as_bytes()).text
+    }
+
+    #[test]
+    fn formats_as_bruno_does() {
+        assert_eq!(
+            shown(Format::Hex, "Hi"),
+            format!("00000000: {:<48} Hi\n", "48 69")
+        );
+        assert_eq!(shown(Format::Base64, "Hello"), "SGVsbG8=");
+        assert_eq!(shown(Format::Base64, "Hell"), "SGVsbA==");
+        assert_eq!(shown(Format::Base64, "Hel"), "SGVs");
+        assert_eq!(
+            shown(
+                Format::Xml,
+                "<?xml version=\"1.0\"?><a x=\">\"><b>1</b><c/><d></d></a>"
+            ),
+            "<?xml version=\"1.0\"?>\n<a x=\">\">\n    <b>1</b>\n    <c/>\n    <d></d>\n</a>"
+        );
+        // A broken document is still shown.
+        assert_eq!(shown(Format::Xml, "<a><b"), "<a>\n    <b");
+    }
+
+    #[test]
+    fn picks_the_format_of_a_content_type() {
+        assert_eq!(
+            Format::of(Some("application/problem+json; charset=utf-8")),
+            (Format::Json, false)
+        );
+        assert_eq!(Format::of(Some("text/html")), (Format::Html, true));
+        assert_eq!(Format::of(Some("image/svg+xml")), (Format::Base64, true));
+        assert_eq!(
+            Format::of(Some("application/atom+xml")),
+            (Format::Xml, false)
+        );
+        assert_eq!(Format::of(Some("text/plain")), (Format::Raw, false));
+        assert_eq!(Format::of(None), (Format::Raw, false));
+    }
+}

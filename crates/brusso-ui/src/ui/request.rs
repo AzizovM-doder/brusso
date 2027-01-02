@@ -53,7 +53,11 @@ use super::{
     tools,
     vars::Known,
 };
-use crate::{draft, response, runner, save};
+use crate::{
+    draft,
+    response::{self, Format},
+    runner, save,
+};
 
 /// What kind of file is being edited.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -126,7 +130,6 @@ struct Done {
     note: Option<String>,
 }
 
-/// How the response body is shown.
 /// An event stream that is still open.
 struct Live {
     status: u16,
@@ -139,27 +142,6 @@ struct Live {
 
 /// How much of an open stream the editor shows.
 const LIVE_SHOWN: usize = 200 * 1024;
-
-/// How the response body is shown.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ResponseView {
-    /// Re-indented and highlighted.
-    Pretty,
-    /// As received.
-    Raw,
-    /// An image or a page drawn.
-    Preview,
-}
-
-impl ResponseView {
-    fn label(self) -> &'static str {
-        match self {
-            ResponseView::Pretty => "Pretty",
-            ResponseView::Raw => "Raw",
-            ResponseView::Preview => "Preview",
-        }
-    }
-}
 
 /// The user wants the file read from disk again, dropping the edits.
 pub struct Reload;
@@ -212,7 +194,11 @@ pub struct RequestPanel {
     /// Set for a WebSocket request, which has its own form.
     socket: Option<socket::Socket>,
     response_body: Entity<EditorState>,
-    response_view: ResponseView,
+    /// How the response body is written, and whether it is drawn instead.
+    format: Format,
+    preview: bool,
+    /// The content type the format was chosen for.
+    content_type: Option<String>,
     /// The response image, kept so it is decoded once.
     preview_image: Option<Arc<Image>>,
     /// What copying or saving the response had to say.
@@ -691,7 +677,9 @@ impl RequestPanel {
             completion,
             schema_loading: None,
             response_body,
-            response_view: ResponseView::Pretty,
+            format: Format::Raw,
+            preview: false,
+            content_type: None,
             preview_image: None,
             response_message: None,
             known,
@@ -1332,17 +1320,22 @@ impl RequestPanel {
             let format = image_format(received.header("content-type")?)?;
             Some(Arc::new(Image::from_bytes(format, received.body.clone())))
         });
-        // An image is what one wants to see of an image.
-        if self.preview_image.is_some() {
-            self.response_view = ResponseView::Preview;
-        } else if self.response_view == ResponseView::Preview
-            && !outcome
+        // As Bruno's: a new content type chooses the format again.
+        let content_type = outcome
+            .response
+            .as_ref()
+            .and_then(|r| r.header("content-type"))
+            .map(str::to_string);
+        if content_type != self.content_type {
+            (self.format, self.preview) = Format::of(content_type.as_deref());
+            self.content_type = content_type;
+        }
+        let drawable = self.preview_image.is_some()
+            || outcome
                 .response
                 .as_ref()
-                .is_some_and(|r| is_html(&r.headers))
-        {
-            self.response_view = ResponseView::Pretty;
-        }
+                .is_some_and(|r| is_html(&r.headers));
+        self.preview = self.preview && drawable;
         self.response_message = None;
         self.exchange = Exchange::Done(Box::new(Done {
             outcome,
@@ -1351,21 +1344,17 @@ impl RequestPanel {
         self.show_body(window, cx);
     }
 
-    /// Puts the body into the response editor the way the view asks.
+    /// Puts the body into the response editor the way the format asks.
     fn show_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let raw = self.response_view == ResponseView::Raw;
+        let format = self.format;
         let Exchange::Done(done) = &mut self.exchange else {
             return;
         };
         if let Some(received) = &done.outcome.response {
-            let mut body = response::display_body(received.header("content-type"), &received.body);
-            if raw && body.language == "json" {
-                body.text = String::from_utf8_lossy(&received.body).into_owned();
-                body.language = "text";
-            }
+            let body = response::display_as(format, &received.body);
             done.note = body.note;
             self.response_body.update(cx, |editor, cx| {
-                editor.set_highlighter(if raw { "text" } else { body.language }, cx);
+                editor.set_highlighter(body.language, cx);
                 editor.set_value(body.text, window, cx);
             });
         }
@@ -1384,16 +1373,9 @@ impl RequestPanel {
             return;
         };
         // The whole body, also when the pane shows only its beginning.
-        let message = if let Ok(text) = std::str::from_utf8(&response.body) {
-            let pretty = (self.response_view == ResponseView::Pretty)
-                .then(|| response::pretty_json(text))
-                .flatten();
-            let text = pretty.unwrap_or_else(|| text.to_string());
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            "Copied"
-        } else {
-            "Not text: use Save to file"
-        };
+        let text = response::write_as(self.format, &response.body);
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let message = "Copied";
         self.response_message = Some(message.to_string());
         cx.notify();
     }
@@ -2250,7 +2232,7 @@ impl RequestPanel {
             },
         );
 
-        let view = self.response_view;
+        let (format, drawn) = (self.format, self.preview);
         let preview_possible = outcome
             .response
             .as_ref()
@@ -2263,30 +2245,56 @@ impl RequestPanel {
                 .items_center()
                 .text_size(r(theme::SMALL))
                 .child(
-                    Button::new("response-view")
+                    bruno::button("response-format")
                         .outline()
                         .xsmall()
                         .dropdown_caret(true)
-                        .label(view.label())
+                        .child(
+                            h_flex()
+                                .gap(r(6.))
+                                .items_center()
+                                .child(
+                                    crate::ui::icons::icon(if drawn {
+                                        "eye"
+                                    } else {
+                                        format.icon()
+                                    })
+                                    .size(r(14.))
+                                    .text_color(theme::hex(colors.muted)),
+                                )
+                                .child(format.label()),
+                        )
                         .dropdown_menu(move |mut menu, _, _| {
-                            let views = [ResponseView::Pretty, ResponseView::Raw]
-                                .into_iter()
-                                .chain(preview_possible.then_some(ResponseView::Preview));
-                            for choice in views {
+                            if preview_possible {
                                 let this = for_view.clone();
-                                menu = menu.item(
-                                    bruno::choice(choice.label(), view == choice).on_click(
+                                menu = menu
+                                    .item(bruno::choice("Preview", drawn).on_click(
                                         move |_, window, cx| {
                                             this.update(cx, |this, cx| {
-                                                this.response_view = choice;
+                                                this.preview = !this.preview;
                                                 this.response_tab = ResponseTab::Response;
                                                 this.show_body(window, cx);
                                             })
                                         },
-                                    ),
-                                );
+                                    ))
+                                    .separator();
                             }
-                            menu
+                            let pick = |menu: gpui_component::menu::PopupMenu, choice: Format| {
+                                let this = for_view.clone();
+                                menu.item(bruno::choice(choice.label(), format == choice).on_click(
+                                    move |_, window, cx| {
+                                        this.update(cx, |this, cx| {
+                                            this.format = choice;
+                                            this.preview = false;
+                                            this.response_tab = ResponseTab::Response;
+                                            this.show_body(window, cx);
+                                        })
+                                    },
+                                ))
+                            };
+                            menu = Format::STRUCTURED.into_iter().fold(menu, pick);
+                            menu = menu.separator();
+                            Format::PLAIN.into_iter().fold(menu, pick)
                         }),
                 )
                 .child(
@@ -2393,7 +2401,7 @@ impl RequestPanel {
         };
         let broken = !outcome.script_errors.is_empty();
 
-        let preview = self.response_tab == ResponseTab::Response && view == ResponseView::Preview;
+        let preview = self.response_tab == ResponseTab::Response && self.preview;
         let content: AnyElement =
             match self.response_tab {
                 ResponseTab::Response if preview && outcome.response.is_some() => {
