@@ -49,6 +49,8 @@ enum TabKey {
     Environments,
     Runner,
     Preferences,
+    /// The Git UI of a collection, by its folder.
+    Git(PathBuf),
     /// The code of an App, of a request or of its own.
     App(PathBuf),
 }
@@ -105,6 +107,7 @@ pub struct BrussoApp {
     preferences: Option<Entity<settings::Preferences>>,
     /// Kept while their tab is open.
     apps: HashMap<PathBuf, Entity<AppView>>,
+    gits: HashMap<PathBuf, Entity<git::GitView>>,
     /// The mock server window of each collection it was opened for.
     mocks: HashMap<PathBuf, Entity<mock::MockView>>,
     message: Option<String>,
@@ -363,6 +366,7 @@ impl BrussoApp {
             runner: None,
             preferences: None,
             apps: HashMap::new(),
+            gits: HashMap::new(),
             mocks: HashMap::new(),
             message,
             search_open: false,
@@ -1214,6 +1218,11 @@ impl BrussoApp {
     }
 
     fn show(&mut self, tab: TabKey, cx: &mut Context<Self>) {
+        if let TabKey::Git(root) = &tab {
+            if !self.activate(root, cx) {
+                return;
+            }
+        }
         if let TabKey::File(path) | TabKey::App(path) = &tab {
             if let Some(root) = self.root_of(path) {
                 if !self.activate(&root, cx) {
@@ -1338,6 +1347,9 @@ impl BrussoApp {
             }
             TabKey::Environments => self.environments = None,
             TabKey::Runner => self.runner = None,
+            TabKey::Git(root) => {
+                self.gits.remove(root);
+            }
             TabKey::Preferences => {
                 // A line that was typed in and not left is kept too.
                 if let Some(view) = self.preferences.take() {
@@ -1376,7 +1388,7 @@ impl BrussoApp {
                 .environments
                 .as_ref()
                 .is_some_and(|e| e.read(cx).is_edited()),
-            TabKey::Runner | TabKey::Preferences => false,
+            TabKey::Runner | TabKey::Preferences | TabKey::Git(_) => false,
             TabKey::App(path) => self
                 .apps
                 .get(path)
@@ -1584,13 +1596,7 @@ impl BrussoApp {
                     .clone();
                 mock::open(view, window, cx)
             }
-            Command::Git => {
-                let view = cx.entity();
-                let changed: git::Changed = std::rc::Rc::new(move |window, cx| {
-                    view.update(cx, |this, cx| this.files_changed(window, cx))
-                });
-                git::open(root, changed, window, cx)
-            }
+            Command::Git => self.open_git(root, window, cx),
             Command::Close => {}
             Command::Reveal => cx.reveal_path(&path),
             Command::Terminal => self.open_terminal_at(path, window, cx),
@@ -1832,6 +1838,43 @@ impl BrussoApp {
 
     fn open_cookies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         tools::cookies(self.session.clone(), window, cx);
+    }
+
+    /// Bruno's Git UI tab of the collection at `root`.
+    fn open_git(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.activate(&root, cx) {
+            return;
+        }
+        let view = match self.gits.get(&root) {
+            Some(view) => view.clone(),
+            None => {
+                let app = cx.entity();
+                let changed: git::Changed = std::rc::Rc::new(move |window, cx| {
+                    app.update(cx, |this, cx| this.files_changed(window, cx))
+                });
+                let name = self
+                    .collection
+                    .as_ref()
+                    .map(|c| c.name.clone())
+                    .unwrap_or_default();
+                let path = root.clone();
+                let view = cx.new(|cx| git::GitView::new(path, name, changed, window, cx));
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                let folder = root.clone();
+                cx.subscribe_in(
+                    &view,
+                    window,
+                    move |this, _, _: &git::OpenTerminal, window, cx| {
+                        this.open_terminal_at(folder.clone(), window, cx)
+                    },
+                )
+                .detach();
+                self.gits.insert(root.clone(), view.clone());
+                view
+            }
+        };
+        view.update(cx, |view, cx| view.refresh(window, cx));
+        self.show(TabKey::Git(root), cx);
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -4,6 +4,29 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// The branch `folder` is on, read from the files so that it costs no
+/// process: `None` when it is in no repository.
+pub fn head_of(folder: &Path) -> Option<String> {
+    let dot = folder
+        .ancestors()
+        .map(|a| a.join(".git"))
+        .find(|p| p.exists())?;
+    let git = if dot.is_file() {
+        // A worktree or a submodule names its folder.
+        let text = std::fs::read_to_string(&dot).ok()?;
+        let named = text.strip_prefix("gitdir:")?.trim();
+        dot.parent()?.join(named)
+    } else {
+        dot
+    };
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let head = head.trim();
+    Some(match head.strip_prefix("ref: refs/heads/") {
+        Some(branch) => branch.to_string(),
+        None => head.chars().take(8).collect(),
+    })
+}
+
 /// A diff longer than this is cut.
 const MAX_DIFF: usize = 200_000;
 
@@ -16,6 +39,10 @@ pub struct Change {
     pub code: char,
     /// The old name of a renamed file.
     pub from: Option<String>,
+    /// Has something in the index, ready for the next commit.
+    pub staged: bool,
+    /// Has something on disk that is not in the index.
+    pub unstaged: bool,
 }
 
 impl Change {
@@ -148,7 +175,15 @@ impl Repository {
 
     /// Makes `collection` a new repository.
     pub fn init(collection: &Path) -> Result<(), String> {
-        output(command(collection).arg("init")).map(|_| ())
+        let chosen = run(command(collection).args(["config", "--get", "init.defaultBranch"]))?
+            .status
+            .success();
+        let mut command = command(collection);
+        // As Bruno's repositories do, unless the user chose another name.
+        if !chosen {
+            command.args(["-c", "init.defaultBranch=main"]);
+        }
+        output(command.arg("init")).map(|_| ())
     }
 
     fn git(&self) -> Command {
@@ -205,6 +240,11 @@ impl Repository {
                     _ if xy.contains('A') => 'A',
                     _ => 'M',
                 };
+                // `XY`: the index, then the file on disk; `.` for no change.
+                let (staged, unstaged) = match kind {
+                    "1" | "2" => (!xy.starts_with('.'), !xy.ends_with('.')),
+                    _ => (false, true),
+                };
                 // The old name of a renamed file follows as its own record.
                 let from = renamed
                     .then(|| records.next())
@@ -214,6 +254,8 @@ impl Repository {
                     path: path.to_string(),
                     code,
                     from,
+                    staged,
+                    unstaged,
                 });
             }
         }
@@ -240,6 +282,155 @@ impl Repository {
         }
         command.args(["HEAD", "--", &change.path]);
         output(&mut command).map(cut)
+    }
+
+    /// What the next commit will hold of one file, or what it will not.
+    pub fn diff_of(&self, change: &Change, staged: bool) -> Result<String, String> {
+        let mut command = self.git();
+        command.args(["diff", "--no-ext-diff", "--no-textconv", "--no-color"]);
+        if change.code == '?' {
+            command.args(["--no-index", "--", "/dev/null", &change.path]);
+            let out = run(&mut command)?;
+            return Ok(cut(String::from_utf8_lossy(&out.stdout).into_owned()));
+        }
+        if staged {
+            command.arg("--cached");
+        }
+        command.args(["--", &change.path]);
+        output(&mut command).map(cut)
+    }
+
+    /// Puts these files, as they are now, into the next commit.
+    pub fn stage(&self, paths: &[String]) -> Result<(), String> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        output(
+            self.git()
+                .args(["--literal-pathspecs", "add", "--all", "--"])
+                .args(paths),
+        )
+        .map(|_| ())
+    }
+
+    /// Takes these files out of the next commit; the files stay as they are.
+    pub fn unstage(&self, paths: &[String]) -> Result<(), String> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        output(
+            self.git()
+                .args(["--literal-pathspecs", "reset", "--quiet", "--"])
+                .args(paths),
+        )
+        .map(|_| ())
+    }
+
+    /// Commits what was staged.
+    pub fn commit_staged(&self, message: &str) -> Result<String, String> {
+        if message.trim().is_empty() {
+            return Err("write a commit message".to_string());
+        }
+        let unresolved = output(self.git().args(["diff", "--name-only", "--diff-filter=U"]))?;
+        if !unresolved.trim().is_empty() {
+            return Err(format!(
+                "choose Mine or Theirs, or abort the merge, for: {}",
+                unresolved.trim().replace('\n', ", ")
+            ));
+        }
+        let staged = output(self.git().args(["diff", "--cached", "--name-only", "-z"]))?;
+        let staged: Vec<&str> = staged.split('\0').filter(|p| !p.is_empty()).collect();
+        if !self.merging()? {
+            if staged.is_empty() {
+                return Err("stage the files to commit".to_string());
+            }
+            // A commit made here holds the collection's files only.
+            let inside = format!("{}/", self.folder);
+            if self.folder != "." {
+                if let Some(other) = staged.iter().find(|p| !p.starts_with(&inside)) {
+                    return Err(format!(
+                        "{other} is staged outside this collection: commit it in the terminal"
+                    ));
+                }
+            }
+        }
+        output(self.git().args(["commit", "-m", message.trim()]))
+    }
+
+    /// Puts a file on disk back to what is staged. A file Git does not track
+    /// is deleted.
+    pub fn discard_unstaged(&self, change: &Change) -> Result<(), String> {
+        if change.code == '?' {
+            return match std::fs::remove_file(self.top.join(&change.path)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    Err(format!("cannot delete {}: {e}", change.path))
+                }
+                _ => Ok(()),
+            };
+        }
+        output(self.git().args([
+            "--literal-pathspecs",
+            "restore",
+            "--worktree",
+            "--",
+            &change.path,
+        ]))
+        .map(|_| ())
+    }
+
+    /// The address of `origin`, if the repository has one.
+    pub fn remote(&self) -> Result<Option<String>, String> {
+        let out = run(self.git().args(["remote", "get-url", "origin"]))?;
+        Ok(out
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()))
+    }
+
+    /// Connects `origin` to `address`, or removes it for an empty one.
+    pub fn set_remote(&self, address: &str) -> Result<(), String> {
+        let address = address.trim();
+        // `ext::` addresses name a program to run.
+        if address.starts_with('-') || address.starts_with("ext::") {
+            return Err("that is not the address of a repository".to_string());
+        }
+        let verb = match (self.remote()?, address.is_empty()) {
+            (None, true) => return Ok(()),
+            (Some(_), true) => {
+                return output(self.git().args(["remote", "remove", "origin"])).map(|_| ())
+            }
+            (None, false) => "add",
+            (Some(_), false) => "set-url",
+        };
+        output(self.git().args(["remote", verb, "origin", address])).map(|_| ())
+    }
+
+    /// Who the commits of this repository are by.
+    pub fn set_identity(&self, name: &str, email: &str) -> Result<(), String> {
+        let (name, email) = (name.trim(), email.trim());
+        if name.is_empty() || email.is_empty() {
+            return Err("write a name and an email".to_string());
+        }
+        output(self.git().args(["config", "user.name", name]))?;
+        output(self.git().args(["config", "user.email", email])).map(|_| ())
+    }
+
+    /// Sets the collection's changes aside.
+    pub fn stash(&self) -> Result<String, String> {
+        output(
+            self.git()
+                .args(["stash", "push", "--include-untracked", "--", &self.folder]),
+        )
+    }
+
+    /// Brings back what was set aside last.
+    pub fn stash_pop(&self) -> Result<String, String> {
+        output(self.git().args(["stash", "pop"]))
+    }
+
+    pub fn stashes(&self) -> Result<Vec<String>, String> {
+        let text = output(self.git().args(["stash", "list"]))?;
+        Ok(text.lines().map(str::to_string).collect())
     }
 
     /// Commits these files and nothing else.
@@ -356,9 +547,19 @@ impl Repository {
         output(self.git().args(["--literal-pathspecs", "add", "--", path])).map(|_| ())
     }
 
-    /// Takes in the upstream's commits, only when no merge is needed.
+    /// Takes in the upstream's commits, merging when both sides have new
+    /// ones. Conflicts are left in the files, as with `merge`.
     pub fn pull(&self) -> Result<String, String> {
-        output(self.git().args(["pull", "--ff-only"]))
+        let status = self.status()?;
+        let mut command = self.git();
+        command.args(["pull", "--no-rebase", "--no-edit"]);
+        if status.upstream.is_none() {
+            if self.remote()?.is_none() {
+                return Err("connect a remote repository first".to_string());
+            }
+            command.args(["origin", &status.branch]);
+        }
+        output(&mut command)
     }
 
     /// Sends the branch to its upstream, setting one up if it has none.
@@ -484,6 +685,74 @@ mod tests {
         repository
             .commit("remove", &["api/a b.bru".into()])
             .unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn stages_connects_a_remote_and_pulls_both_sides() {
+        let root = std::env::temp_dir().join(format!("brusso-remote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (remote, work, other) = (root.join("remote"), root.join("work"), root.join("other"));
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        git(&remote, &["init", "--bare", "-b", "main"]);
+        Repository::init(&work).unwrap();
+        git(&work, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        assert_eq!(super::head_of(&work).as_deref(), Some("main"));
+        let repository = Repository::find(&work).unwrap().unwrap();
+        repository.set_identity("T", "t@example.invalid").unwrap();
+        git(&work, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(work.join("a.bru"), "one\n").unwrap();
+
+        let change = |r: &Repository| r.status().unwrap().changes.remove(0);
+        assert!(!change(&repository).staged && change(&repository).unstaged);
+        repository.stage(&["a.bru".into()]).unwrap();
+        assert!(change(&repository).staged && !change(&repository).unstaged);
+        // Unstaging works before the first commit too.
+        repository.unstage(&["a.bru".into()]).unwrap();
+        assert_eq!(change(&repository).code, '?');
+        assert!(repository.commit_staged("first").is_err());
+        repository.stage(&["a.bru".into()]).unwrap();
+        repository.commit_staged("first").unwrap();
+
+        assert_eq!(repository.remote().unwrap(), None);
+        assert!(repository.pull().is_err());
+        assert!(repository.set_remote("ext::sh -c true").is_err());
+        repository.set_remote(remote.to_str().unwrap()).unwrap();
+        repository.push().unwrap();
+        assert_eq!(
+            repository.status().unwrap().upstream.as_deref(),
+            Some("origin/main")
+        );
+        assert_eq!(super::head_of(&work).as_deref(), Some("main"));
+
+        // Both sides move on: the pull merges them.
+        git(&root, &["clone", remote.to_str().unwrap(), "other"]);
+        git(&other, &["config", "user.name", "U"]);
+        git(&other, &["config", "user.email", "u@example.invalid"]);
+        git(&other, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(other.join("b.bru"), "theirs\n").unwrap();
+        git(&other, &["add", "b.bru"]);
+        git(&other, &["commit", "-m", "theirs"]);
+        git(&other, &["push"]);
+        std::fs::write(work.join("a.bru"), "two\n").unwrap();
+        repository.stage(&["a.bru".into()]).unwrap();
+        repository.commit_staged("ours").unwrap();
+        repository.pull().unwrap();
+        assert!(work.join("b.bru").exists());
+        repository.push().unwrap();
+
+        // Changes set aside come back.
+        std::fs::write(work.join("a.bru"), "three\n").unwrap();
+        repository.stash().unwrap();
+        assert_eq!(repository.stashes().unwrap().len(), 1);
+        assert!(repository.status().unwrap().changes.is_empty());
+        repository.stash_pop().unwrap();
+        repository.discard_unstaged(&change(&repository)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(work.join("a.bru")).unwrap(),
+            "two\n"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 

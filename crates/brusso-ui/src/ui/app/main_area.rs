@@ -118,6 +118,7 @@ impl BrussoApp {
                     .child(icon("box").size(r(18.)).text_color(muted)),
             )
             .child(div().flex_1().min_w_0().flex().child(switcher))
+            .children(self.git_button(cx))
             .child(
                 bruno::action("runner", "run")
                     .tooltip("Run the collection")
@@ -127,6 +128,43 @@ impl BrussoApp {
             )
             .child(overflow)
             .child(self.environment_selector(cx))
+    }
+
+    /// Bruno's "Initialize Git", or the branch once there is a repository.
+    fn git_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let root = self.root()?;
+        let colors = theme::colors(cx.theme().is_dark());
+        let head = brusso_run::git::head_of(&root);
+        let label = head.clone().unwrap_or_else(|| "Initialize Git".to_string());
+        Some(
+            bruno::button("git-header")
+                .ghost()
+                .h(r(24.))
+                .px(r(6.))
+                .border_1()
+                .border_color(theme::hex(colors.border))
+                .rounded(gpui::px(6.))
+                .child(
+                    h_flex()
+                        .gap(r(4.))
+                        .items_center()
+                        .text_size(r(theme::TEXT))
+                        .child(
+                            icon("git-branch")
+                                .size(r(14.))
+                                .text_color(theme::hex(colors.accent_text)),
+                        )
+                        .child(div().max_w(r(160.)).truncate().child(label)),
+                )
+                .tooltip(if head.is_some() {
+                    "Git"
+                } else {
+                    "Initialize Git repository for this collection"
+                })
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.open_git(root.clone(), window, cx)),
+                ),
+        )
     }
 
     fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -159,6 +197,7 @@ impl BrussoApp {
                 ),
                 TabKey::Runner => (None, "Runner".to_string(), false),
                 TabKey::Preferences => (None, "Preferences".to_string(), false),
+                TabKey::Git(_) => (None, "Git UI".to_string(), false),
                 TabKey::App(path) => match self.apps.get(path) {
                     Some(app) => {
                         let app = app.read(cx);
@@ -203,6 +242,13 @@ impl BrussoApp {
                     }
                 })
                 .children(method.map(|m| badge(Some(&m), false, dark).mr(r(2.))))
+                .when(matches!(tab, TabKey::Git(_)), |this| {
+                    this.child(
+                        crate::ui::icons::icon("git")
+                            .size(r(14.))
+                            .text_color(theme::hex(colors.accent_text)),
+                    )
+                })
                 .child(div().flex_1().min_w_0().truncate().child(name))
                 // As Bruno's, the dot of an unsaved tab and the close button
                 // sit over the end of the name and take no room of their own.
@@ -300,6 +346,7 @@ impl BrussoApp {
                 .as_ref()
                 .map(|e| e.clone().into_any_element()),
             Some(TabKey::Runner) => self.runner.as_ref().map(|r| r.clone().into_any_element()),
+            Some(TabKey::Git(root)) => self.gits.get(root).map(|g| g.clone().into_any_element()),
             Some(TabKey::Preferences) => self
                 .preferences
                 .as_ref()
